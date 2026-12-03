@@ -4718,8 +4718,48 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
       }
     });
 
+    // Also poll active ride status every 2.5s as fallback in case WebSocket reconnects during booking
+    const pollRideInterval = myRideId
+      ? setInterval(() => {
+          RideXAPI.getActiveRide(myRideId)
+            .then((res) => {
+              const r = res && res.ride;
+              if (r && r.driver && (r.status === 'driver_assigned' || r.status === 'driver_arriving' || r.status === 'driver_arrived')) {
+                setIsUnreachable(false);
+                if (searchTimer) clearTimeout(searchTimer);
+                GLOBAL_ACTIVE_RIDE = r;
+                setGlobalActiveDriver(r.driver);
+                try {
+                  sessionStorage.setItem('fg_active_ride', JSON.stringify(r));
+                } catch (e) {}
+                setBids((prev) => {
+                  const d = r.driver;
+                  const dId = d.id || 'bid-real';
+                  if (prev.some((b) => (b.driverId && b.driverId === dId) || b.id === dId)) return prev;
+                  return [
+                    ...prev,
+                    {
+                      id: dId,
+                      driverId: dId,
+                      driverName: d.name || 'Driver Partner',
+                      rating: Number(d.rating) || 4.8,
+                      vehicle: `${d.vehicle?.model || 'Cab'} (${d.vehicle?.licensePlate || 'TN 57'})`,
+                      eta: '2 min away',
+                      fare: r.fare || offeredFare,
+                      type: 'accepted',
+                      driver: d,
+                    },
+                  ];
+                });
+              }
+            })
+            .catch(() => {});
+        }, 2500)
+      : null;
+
     return () => {
       if (searchTimer) clearTimeout(searchTimer);
+      if (pollRideInterval) clearInterval(pollRideInterval);
       unsubNoDrivers();
       unsubBid();
       unsubSocket();

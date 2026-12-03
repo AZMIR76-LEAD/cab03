@@ -197,7 +197,7 @@ router.post('/:phone/reset', (req, res) => {
 });
 
 router.post('/:phone/location', (req, res) => {
-  const { lat, lng, online } = req.body;
+  const { lat, lng, online, name, vt, vn } = req.body;
   if (lat && lng) {
     driverOnlineState.coords = { lat, lng };
   }
@@ -205,9 +205,42 @@ router.post('/:phone/location', (req, res) => {
     driverOnlineState.isOnline = Boolean(online);
     const drivers = db.get('drivers') || [];
     const cleanPh = (req.params.phone || '').replace(/\D/g, '').slice(-10);
-    const dIdx = drivers.findIndex((d) => (d.phone || '').replace(/\D/g, '').includes(cleanPh));
+    const driverId = cleanPh ? `DRV-${cleanPh.slice(-4)}` : 'DRV-5007';
+    const dIdx = drivers.findIndex(
+      (d) => (cleanPh && (d.phone || '').replace(/\D/g, '').includes(cleanPh)) || d.id === driverId
+    );
+    const existing = cleanPh ? driverStore.get(cleanPh) : null;
+    const rawVt = vt || existing?.D?.city?.vt || '';
+    const normVt = String(rawVt).toLowerCase() === 'all' ? 'all' : rawVt;
+
     if (dIdx >= 0) {
       drivers[dIdx].isOnline = Boolean(online);
+      if (lat && lng) drivers[dIdx].coords = { lat, lng };
+      if (name) drivers[dIdx].name = name;
+      if (normVt) {
+        drivers[dIdx].vehicle = {
+          ...(drivers[dIdx].vehicle || {}),
+          model: normVt === 'all' ? (drivers[dIdx].vehicle?.model || 'All') : normVt,
+          category: String(normVt).toLowerCase(),
+        };
+      }
+      db.set('drivers', drivers);
+    } else if (Boolean(online)) {
+      drivers.push({
+        id: driverId,
+        name: name || existing?.D?.prof?.name || 'Driver Partner',
+        phone: cleanPh ? `+91 ${cleanPh}` : '+91 9876543210',
+        rating: 4.88,
+        tripsCount: 150,
+        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+        vehicle: {
+          model: normVt === 'all' ? 'All' : (normVt || 'Sedan'),
+          category: String(normVt || 'all').toLowerCase(),
+          licensePlate: vn || existing?.D?.city?.vn || 'TN 57 AZ 4821',
+        },
+        coords: lat && lng ? { lat, lng } : { lat: 10.3673, lng: 77.9803 },
+        isOnline: true,
+      });
       db.set('drivers', drivers);
     }
   }
@@ -220,33 +253,42 @@ router.get('/:phone/ride', (req, res) => {
   const existing = driverStore.get(cleanPhone);
   const dbDrivers = db.get('drivers') || [];
   const dbDriver = dbDrivers.find(
-    (d) => (d.phone || '').replace(/\D/g, '').includes(cleanPhone) || (d.id || '').includes(cleanPhone)
+    (d) => (cleanPhone && (d.phone || '').replace(/\D/g, '').includes(cleanPhone)) || (driverId && d.id === driverId)
   );
 
+  const queryVt = typeof req.query.vt === 'string' ? req.query.vt.trim() : '';
   const driverVtRaw =
-    existing?.D?.city?.vt ||
+    queryVt ||
     dbDriver?.vehicle?.category ||
+    existing?.D?.city?.vt ||
     dbDriver?.vehicle?.model ||
     dbDriver?.vehicleType ||
     '';
 
   const normalizeCat = (c) => {
     if (!c) return '';
-    const s = String(c).toLowerCase();
+    const s = String(c).toLowerCase().trim();
+    if (s === 'all') return '';
     if (s.includes('suv')) return 'suv';
     if (s.includes('mini')) return 'mini';
     if (s.includes('premium')) return 'premium';
     if (s.includes('sedan')) return 'sedan';
-    return s.trim();
+    return s;
   };
 
   const dCat = normalizeCat(driverVtRaw);
 
-  const allRides = db.getAllActiveRides();
-  // Find first active ride matching category and NOT declined by this driver
+  const now = Date.now();
+  const maxAgeMs = 30 * 60 * 1000;
+  const allRides = db.getAllActiveRides()
+    .slice()
+    .sort((a, b) => new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime());
+
+  // Find newest active ride matching category and NOT declined by this driver
   const targetRide = allRides.find((r) => {
     if (!r) return false;
     if (r.status !== RIDE_STATUSES.FINDING_DRIVER && r.status !== 'offered') return false;
+    if (r.createdAt && now - new Date(r.createdAt).getTime() > maxAgeMs) return false;
     if (Array.isArray(r.declinedBy)) {
       if (cleanPhone && r.declinedBy.includes(cleanPhone)) return false;
       if (driverId && r.declinedBy.includes(driverId)) return false;

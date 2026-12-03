@@ -13,12 +13,13 @@ router.get('/online-count', (req, res) => {
 
   const normalizeCat = (c) => {
     if (!c) return '';
-    const s = String(c).toLowerCase();
+    const s = String(c).toLowerCase().trim();
+    if (s === 'all') return '';
     if (s.includes('suv')) return 'suv';
     if (s.includes('mini')) return 'mini';
     if (s.includes('premium')) return 'premium';
     if (s.includes('sedan')) return 'sedan';
-    return s.trim();
+    return s;
   };
 
   const targetCat = normalizeCat(reqCat);

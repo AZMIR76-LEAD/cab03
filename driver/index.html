@@ -1071,38 +1071,6 @@ input,select{border-color:#dfdeea;background:#fff}input:focus,select:focus{borde
       </div>
     </div>
 
-    <!-- Quick Demo Logins -->
-    <div style="margin: 12px 0 6px;">
-      <div style="font-size: 11px; font-weight: 800; color: #7a6c94; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 8px;">
-        ⚡ Instant 1-Tap Quick Login
-      </div>
-      <div style="display: flex; flex-direction: column; gap: 8px;">
-        <button type="button" class="quick-login-btn" data-phone="9876543210" data-name="Murugan K" data-vt="Sedan" data-vn="TN 57 AZ 4821" style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:#f5f3ff;border:1.5px solid #8b5cf6;border-radius:12px;cursor:pointer;text-align:left;">
-          <div>
-            <div style="font-weight:700;font-size:13px;color:#2e1065;">🚗 Murugan K (Sedan)</div>
-            <div style="font-size:11px;color:#6b7280;">+91 9876543210 • TN 57 AZ 4821 (Dindigul)</div>
-          </div>
-          <span style="background:#8b5cf6;color:#fff;font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;">1-Tap Login</span>
-        </button>
-
-        <button type="button" class="quick-login-btn" data-phone="7896541230" data-name="Selvam P (Dhaya)" data-vt="SUV" data-vn="TN 57 CD 3390" style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:#f5f3ff;border:1.5px solid #8b5cf6;border-radius:12px;cursor:pointer;text-align:left;">
-          <div>
-            <div style="font-weight:700;font-size:13px;color:#2e1065;">🚙 Dhaya / Selvam (SUV)</div>
-            <div style="font-size:11px;color:#6b7280;">+91 7896541230 • TN 57 CD 3390 (Palani)</div>
-          </div>
-          <span style="background:#8b5cf6;color:#fff;font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;">1-Tap Login</span>
-        </button>
-
-        <button type="button" class="quick-login-btn" data-phone="8765432109" data-name="Arjun Verma" data-vt="Premium" data-vn="TN 58 BC 7712" style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:#f5f3ff;border:1.5px solid #8b5cf6;border-radius:12px;cursor:pointer;text-align:left;">
-          <div>
-            <div style="font-weight:700;font-size:13px;color:#2e1065;">🏎️ Arjun Verma (Premium)</div>
-            <div style="font-size:11px;color:#6b7280;">+91 8765432109 • TN 58 BC 7712 (Madurai)</div>
-          </div>
-          <span style="background:#8b5cf6;color:#fff;font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;">1-Tap Login</span>
-        </button>
-      </div>
-    </div>
-
     <!-- Full Name (Sign Up only) -->
     <div class="auth-group" id="auth-name-group" style="display:none;">
       <label class="auth-label">
@@ -1226,7 +1194,17 @@ input,select{border-color:#dfdeea;background:#fff}input:focus,select:focus{borde
  <section class="tab show" id="t-home">
   <div class="hcard"><div class="row"><div><small data-t>Welcome back</small><b id="hgn"></b><small id="hgc"></small></div><div class="rp" id="hrp">&#9733; --</div></div></div>
   <div class="stats"><div class="stat"><b id="sE">&#8377;0</b><small data-t>Today</small></div><div class="stat"><b id="sT">0</b><small data-t>Trips</small></div><div class="stat"><b id="sR">4.8&#9733;</b><small data-t>Rating</small></div></div>
-  <div class="card" style="text-align:center;position:relative;padding:12px 14px;margin-bottom:12px"><div class="go" id="go"></div><div id="msg" style="font-size:13px;color:#7a6c94"></div></div>
+  <div class="card" style="text-align:center;position:relative;padding:12px 14px;margin-bottom:12px">
+    <div class="go" id="go"></div>
+    <div id="msg" style="font-size:13px;color:#7a6c94"></div>
+    <div id="vt-filter" style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:10px;">
+      <button type="button" class="vtf-btn active" data-vt="all" style="padding:5px 10px;border-radius:14px;border:1.5px solid #5427a8;background:#5427a8;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">All Rides</button>
+      <button type="button" class="vtf-btn" data-vt="mini" style="padding:5px 10px;border-radius:14px;border:1.5px solid #e3dcf1;background:#f7f5fb;color:#5427a8;font-size:11px;font-weight:800;cursor:pointer;">Mini</button>
+      <button type="button" class="vtf-btn" data-vt="sedan" style="padding:5px 10px;border-radius:14px;border:1.5px solid #e3dcf1;background:#f7f5fb;color:#5427a8;font-size:11px;font-weight:800;cursor:pointer;">Sedan</button>
+      <button type="button" class="vtf-btn" data-vt="suv" style="padding:5px 10px;border-radius:14px;border:1.5px solid #e3dcf1;background:#f7f5fb;color:#5427a8;font-size:11px;font-weight:800;cursor:pointer;">SUV</button>
+      <button type="button" class="vtf-btn" data-vt="premium" style="padding:5px 10px;border-radius:14px;border:1.5px solid #e3dcf1;background:#f7f5fb;color:#5427a8;font-size:11px;font-weight:800;cursor:pointer;">Premium</button>
+    </div>
+  </div>
   <div id="mw"><div id="rmap"></div><button id="mx" title="Full screen">&#10530;</button></div>
   <div class="qa"><button id="q-loc" aria-label="My location"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></b><span data-t>My location</span></button><button id="q-sup" aria-label="Support"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2C9.6 20.2 3.8 14.4 3 6.2A2 2 0 0 1 5 4Z"/></svg></b><span data-t>Support</span></button><button id="q-sos" aria-label="SOS"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg></b><span>SOS</span></button></div>
   <div id="rtH" hidden></div>
@@ -1434,25 +1412,21 @@ if ($("btn-auth-server")) {
   };
 }
 
-qa(".quick-login-btn").forEach(function(btn) {
-  btn.onclick = function() {
-    var ph = this.dataset.phone;
-    var nm = this.dataset.name;
-    var vt = this.dataset.vt || "Sedan";
-    var vn = this.dataset.vn || "TN 57 AZ 4821";
-    S.ph = ph;
-    if ($("ph-input")) $("ph-input").value = ph;
-    if (CO[ph]) {
-      S.me = Object.assign({}, CO[ph], { ph: "", phone: ph, ok: 1 });
-    } else {
-      S.me = { n: nm, c: "Dindigul", vt: vt, vn: vn, vd: "FG DRIVO Driver", y: 2024, ph: "", phone: ph, ok: 1 };
+S.vtFilter = "all";
+qa(".vtf-btn").forEach(function(b) {
+  b.onclick = function() {
+    S.vtFilter = this.dataset.vt || "all";
+    qa(".vtf-btn").forEach(function(x) {
+      var act = x.dataset.vt === S.vtFilter;
+      x.style.background = act ? "#5427a8" : "#f7f5fb";
+      x.style.color = act ? "#fff" : "#5427a8";
+      x.style.borderColor = act ? "#5427a8" : "#e3dcf1";
+    });
+    if (S.on) {
+      pushLoc();
+      registerWithDispatch();
+      if (typeof pollOnce === "function") pollOnce();
     }
-    S.st = "approved";
-    try {
-      localStorage.setItem("fg_driver_session", JSON.stringify(S.me));
-      localStorage.setItem("fg_driver_ph", ph);
-    } catch(e){}
-    enter();
   };
 });
 
@@ -1637,14 +1611,14 @@ function txt(){var v=S.on;$("go").innerHTML=v?t("ONLINE")+"<br><small style='fon
 function online(v){S.on=v;$("go").className="go"+(v?" on":"");$("pill").className="pill"+(v?" on":"");txt();clearTimeout(S.ask);clearInterval(S.pl);pushLoc();if(v&&!S.trip)startPoll();var s=getDriverSocket();if(s&&s.connected){if(v)registerWithDispatch();else s.emit("driver:status",{driverId:S.ph?"DRV-"+S.ph.slice(-4):"DRV-5007",isOnline:false});}}
 function req(){if(!S.on||S.trip)return;var r=S.offer,n=15;S.r=r;
  sheet('<div class="row"><b>'+t("New ride request")+'</b><b id="cd">15'+t("s")+'</b></div><div class="bar" style="margin:8px 0"><i id="br"></i></div><div class="route"><div>'+t(r[0])+'<small>'+t("Pickup \u00B7 {n} km away",S.rd||1.2)+'</small></div><div>'+t(r[1])+'<small>'+t("Drop \u00B7 {n} km",r[2])+'</small></div></div><div class="row"><div class="fare">'+inr(r[3])+'</div><small style="color:#7a6c94">'+t("Cash \u00B7 Est. {n} min",Math.round(r[2]*1.6))+'</small></div><div class="btns"><button class="btn red" id="no">'+t("Decline")+'</button><button class="btn" id="yes">'+t("Accept")+'</button></div>');
- $("no").onclick=function(){var curRid=S.rid;S.declined=S.declined||{};if(curRid)S.declined[curRid]=1;var dPh=S.ph||(S.me&&S.me.ph)||"9876543210";var dId="DRV-"+dPh.slice(-4);if(curRid)api("POST","/api/ride/"+curRid+"/decline",{ph:dPh,driverId:dId},function(){});clearInterval(S.tm);sheet("");S.offer=null;S.r=null;S.rid=null;online(true)};
- $("yes").onclick=function(){clearInterval(S.tm);var curRid=S.rid;if(!curRid)return;var curOffer=S.offer?S.offer.slice():null;if(curOffer)S.r=curOffer;var dName=(S.me&&S.me.n)||"dhaya",dVehType=(S.me&&S.me.vt)||"SUV",dVehNo=(S.me&&S.me.vn)||"KA 01 AB 1234";var dPh=S.ph||(S.me&&S.me.ph)||"9876543210";var dId="DRV-"+dPh.slice(-4);var curFare=curOffer?curOffer[3]:undefined;api("POST","/api/ride/"+curRid+"/accept",{ph:dPh,driverId:dId,name:dName,vehicleType:dVehType,vehicleNumber:dVehNo,rating:4.8,coords:S.loc||{lat:10.3673,lng:77.9803},fare:curFare},function(){});trip(0);};
- clearInterval(S.tm);S.tm=setInterval(function(){n--;$("cd").textContent=n+t("s");$("br").style.width=n/15*100+"%";if(n<=0){clearInterval(S.tm);var curRid=S.rid;S.declined=S.declined||{};if(curRid)S.declined[curRid]=1;var dPh=S.ph||(S.me&&S.me.ph)||"9876543210";var dId="DRV-"+dPh.slice(-4);if(curRid)api("POST","/api/ride/"+curRid+"/decline",{ph:dPh,driverId:dId},function(){});sheet("");S.offer=null;S.r=null;S.rid=null;online(true)}},1000)}
+ $("no").onclick=function(){var curRid=S.rid;S.declined=S.declined||{};if(curRid)S.declined[curRid]=1;var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";var dId="DRV-"+dPh.slice(-4);if(curRid)api("POST","/api/ride/"+curRid+"/decline",{ph:dPh,driverId:dId},function(){});clearInterval(S.tm);sheet("");S.offer=null;S.r=null;S.rid=null;online(true)};
+ $("yes").onclick=function(){clearInterval(S.tm);var curRid=S.rid;if(!curRid)return;var curOffer=S.offer?S.offer.slice():null;S.offer=null;if(curOffer)S.r=curOffer;var dName=(S.me&&S.me.n)||"Driver Partner",dVehType=(S.me&&S.me.vt)||"Sedan",dVehNo=(S.me&&S.me.vn)||"TN 57 AZ 4821";var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";var dId="DRV-"+dPh.slice(-4);var curFare=curOffer?curOffer[3]:undefined;api("POST","/api/ride/"+curRid+"/accept",{ph:dPh,driverId:dId,name:dName,vehicleType:dVehType,vehicleNumber:dVehNo,rating:4.8,coords:S.loc||{lat:10.3673,lng:77.9803},fare:curFare},function(){});trip(0);};
+ clearInterval(S.tm);S.tm=setInterval(function(){n--;$("cd").textContent=n+t("s");$("br").style.width=n/15*100+"%";if(n<=0){clearInterval(S.tm);var curRid=S.rid;S.declined=S.declined||{};if(curRid)S.declined[curRid]=1;var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";var dId="DRV-"+dPh.slice(-4);if(curRid)api("POST","/api/ride/"+curRid+"/decline",{ph:dPh,driverId:dId},function(){});sheet("");S.offer=null;S.r=null;S.rid=null;online(true)}},1000)}
 function trip(i){var r=S.r;S.trip=1;
  if(i==1&&S.rid){api("POST","/api/ride/"+S.rid+"/arrived",{},function(){});}
  if(i==2){sheet('<b>'+t("Enter customer OTP")+'</b><input id="o" placeholder="'+t("4-digit OTP")+'" inputmode="numeric" maxlength="4" style="margin-top:10px"><button class="btn" id="ok">'+t("Start Trip")+'</button>');$("ok").onclick=function(){if($("o").value.length==4)api("POST","/api/ride/"+S.rid+"/start",{ph:S.ph,otp:$("o").value},function(r){if(r.ok)trip(3);else $("o").style.borderColor="#e0262d"});else $("o").style.borderColor="#e0262d"};return}
- if(i==4){if(S.rid){api("POST","/api/ride/"+S.rid+"/complete",{},function(){});}S.earn+=r[3];S.n++;H.unshift({a:r[0],b:r[1],w:"Today",km:r[2],f:r[3]});S.trip=null;stats();hist();
-  sheet('<div style="text-align:center"><div style="font-size:42px">\u2705</div><b>'+t("Trip completed")+'</b><div class="fare">'+inr(r[3])+'</div><small style="color:#7a6c94">'+t("Collect cash from customer")+'</small><button class="btn" id="dn" style="margin-top:14px">'+t("Done")+'</button></div>');$("dn").onclick=function(){sheet("");online(true)};return}
+ if(i==4){if(S.rid){api("POST","/api/ride/"+S.rid+"/complete",{},function(){});}S.earn+=r[3];S.n++;H.unshift({a:r[0],b:r[1],w:"Today",km:r[2],f:r[3]});S.trip=null;S.offer=null;S.r=null;stats();hist();
+  sheet('<div style="text-align:center"><div style="font-size:42px">\u2705</div><b>'+t("Trip completed")+'</b><div class="fare">'+inr(r[3])+'</div><small style="color:#7a6c94">'+t("Collect cash from customer")+'</small><button class="btn" id="dn" style="margin-top:14px">'+t("Done")+'</button></div>');$("dn").onclick=function(){sheet("");S.offer=null;S.r=null;S.rid=null;online(true)};return}
  var s=ST[i];sheet('<div class="row"><b>'+t(s[0])+'</b><span class="pill on">'+t("Trip")+'</span></div><div class="route"><div>'+t(r[0])+'</div><div>'+t(r[1])+'</div></div><div class="row"><b>'+(S.rn||t("Rahul S."))+'</b><span>&#128222; &#9733; 4.9</span></div><div class="btns"><button class="btn alt" id="nx">'+t(s[1])+'</button></div>');$("nx").onclick=function(){trip(i+1)}}
 $("go").onclick=function(){if(S.trip)return;if(!S.loc||!S.loc.lat){S.loc={lat:10.3673,lng:77.9803};}online(!S.on);};
 $("langrow").onclick=function(){L=L=="ta"?"en":"ta";qa(".lo").forEach(function(o){o.classList.toggle("sel",o.dataset.l==L)});refresh()};
@@ -1653,6 +1627,9 @@ $("out").onclick=function(){
   sheet("");
   S.me=null;
   S.trip=null;
+  S.offer=null;
+  S.r=null;
+  S.rid=null;
   S.demo=0;
   window.DEMO_MODE=false;
   try {
@@ -1749,10 +1726,45 @@ var _p=prof;prof=function(){_p();var ok=S.me&&S.me.ok!==0;qa(".chip").forEach(fu
 $("loc-sk").onclick=function(){S.loc={na:1};locGate()};
 
 /* ---------- live location + real rides ---------- */
-function pushLoc(){if(S.ph&&S.loc&&S.loc.lat)api("POST","/api/driver/"+S.ph+"/location",{lat:S.loc.lat,lng:S.loc.lng,online:S.on},function(){})}
+function activeVtFilter(){
+  var f = S.vtFilter || "all";
+  if (f === "all") return "all";
+  return f;
+}
+function pushLoc(){
+  var dPh = S.ph || (S.me && S.me.phone);
+  if(dPh && S.loc && S.loc.lat){
+    api("POST","/api/driver/"+dPh+"/location",{
+      lat:S.loc.lat,
+      lng:S.loc.lng,
+      online:S.on,
+      name:(S.me&&S.me.n)||"Driver Partner",
+      vt:activeVtFilter(),
+      vn:(S.me&&S.me.vn)||"TN 57 AZ 4821"
+    },function(){});
+  }
+}
 function watchLoc(){if(S.wid||!navigator.geolocation)return;S.wid=navigator.geolocation.watchPosition(function(p){S.loc={lat:p.coords.latitude,lng:p.coords.longitude};var n=Date.now();if(n-(S.lp||0)>4000){S.lp=n;pushLoc()}},function(){},{enableHighAccuracy:true,maximumAge:5000})}
-function startPoll(){clearInterval(S.pl);S.pl=setInterval(function(){if(S.trip||S.offer||$("sheet").classList.contains("up"))return;var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";var dId="DRV-"+dPh.slice(-4);api("GET","/api/driver/"+dPh+"/ride?driverId="+dId,null,function(r){var x=r&&r.ride;if(x&&x.status=="offered"&&!S.trip&&!S.offer&&!$("sheet").classList.contains("up")){if(x.id&&S.declined&&S.declined[x.id])return;var myVt=((S.me&&S.me.vt)||(D.city&&D.city.vt)||"").toLowerCase();var rideCat=(x.category||x.vehicleType||"").toLowerCase();function catNorm(c){if(!c)return "";if(c.indexOf("suv")!==-1)return "suv";if(c.indexOf("mini")!==-1)return "mini";if(c.indexOf("premium")!==-1)return "premium";if(c.indexOf("sedan")!==-1)return "sedan";return c;}var dC=catNorm(myVt),rC=catNorm(rideCat);if(dC&&rC&&dC!==rC)return;S.offer=[x.pickup,x.drop,x.km,x.fare];S.rid=x.id;S.rn=x.rn;S.rd=x.pd;S.cp=x.cp;S.pk=[x.plat,x.plng];S.dk=[x.dlat,x.dlng];req()}})},3000)}
-var _t=trip;trip=function(i){var a={1:"arrived",4:"complete"}[i];if(a&&S.rid){var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";api("POST","/api/ride/"+S.rid+"/"+a,{ph:dPh},function(){});}if(i==4){var f=S.rid;S.rid=null}_t(i)};
+function pollOnce(){
+  if(!S.on||S.trip||S.offer||$("sheet").classList.contains("up"))return;
+  var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";
+  var dId="DRV-"+dPh.slice(-4);
+  var vtParam=activeVtFilter();
+  api("GET","/api/driver/"+dPh+"/ride?driverId="+dId+"&vt="+encodeURIComponent(vtParam),null,function(r){
+    var x=r&&r.ride;
+    if(x&&x.status=="offered"&&S.on&&!S.trip&&!S.offer&&!$("sheet").classList.contains("up")){
+      if(x.id&&S.declined&&S.declined[x.id])return;
+      var myVt=activeVtFilter()==="all"?"":activeVtFilter();
+      var rideCat=(x.category||x.vehicleType||"").toLowerCase();
+      function catNorm(c){if(!c||c==="all")return "";if(c.indexOf("suv")!==-1)return "suv";if(c.indexOf("mini")!==-1)return "mini";if(c.indexOf("premium")!==-1)return "premium";if(c.indexOf("sedan")!==-1)return "sedan";return c;}
+      var dC=catNorm(myVt),rC=catNorm(rideCat);
+      if(dC&&rC&&dC!==rC)return;
+      S.offer=[x.pickup,x.drop,x.km,x.fare];S.rid=x.id;S.rn=x.rn;S.rd=x.pd;S.cp=x.cp;S.pk=[x.plat,x.plng];S.dk=[x.dlat,x.dlng];req();
+    }
+  });
+}
+function startPoll(){clearInterval(S.pl);pollOnce();S.pl=setInterval(pollOnce,2000)}
+var _t=trip;trip=function(i){var a={1:"arrived",4:"complete"}[i];if(a&&S.rid){var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";api("POST","/api/ride/"+S.rid+"/"+a,{ph:dPh},function(){});}if(i==4){var f=S.rid;S.rid=null;S.offer=null;}_t(i)};
 if(S.loc&&S.loc.lat)watchLoc();
 
 /* photos stay on this device, never sent to the server */
@@ -2013,10 +2025,10 @@ function getDriverSocket(){
       if(!S.on||S.trip||S.offer||$("sheet").classList.contains("up"))return;
       var offerId=offer.tripId||offer.rideId||offer.id;
       if(offerId&&S.declined&&S.declined[offerId])return;
-      var myVt=((S.me&&S.me.vt)||(D.city&&D.city.vt)||"").toLowerCase();
+      var myVt=activeVtFilter()==="all"?"":activeVtFilter();
       var offerCat=(offer.category||offer.vehicleType||offer.categoryName||"").toLowerCase();
       function catNorm(c){
-        if(!c)return "";
+        if(!c||c==="all")return "";
         if(c.indexOf("suv")!==-1)return "suv";
         if(c.indexOf("mini")!==-1)return "mini";
         if(c.indexOf("premium")!==-1)return "premium";
@@ -2045,9 +2057,12 @@ function getDriverSocket(){
     });
     socket.on("ride:cancelled",function(data){
       if(S.rid&&(data?.rideId===S.rid||data?.id===S.rid)){
+        clearInterval(S.tm);
         sheet("");
         ringStop();
         S.trip=null;
+        S.offer=null;
+        S.r=null;
         S.rid=null;
         alert(t("Ride has been cancelled by passenger."));
         online(true);
@@ -2060,10 +2075,10 @@ function getDriverSocket(){
 function registerWithDispatch(){
   var s=getDriverSocket();
   if(s&&s.connected){
-    var dName=(S.me&&S.me.n)||"dhaya";
-    var dVehType=(S.me&&S.me.vt)||"SUV";
-    var dVehNo=(S.me&&S.me.vn)||"KA 01 AB 1234";
-    var dPhone=S.ph||"9876543210";
+    var dName=(S.me&&S.me.n)||"Driver Partner";
+    var dVehType=activeVtFilter()==="all"?"all":activeVtFilter();
+    var dVehNo=(S.me&&S.me.vn)||"TN 57 AZ 4821";
+    var dPhone=S.ph||(S.me&&S.me.phone)||"9876543210";
     var dId="DRV-"+dPhone.slice(-4);
     s.emit("driver:register",{
       driverId:dId,
@@ -2304,7 +2319,7 @@ function payUI(){
   '<div class="gl"><div class="row"><span>&#127919; '+t("Daily goal")+'</span><span>'+inr(S.earn)+' / '+inr(GOAL)+'</span></div><div class="gb"><i style="width:'+(before/GOAL*100>100?100:before/GOAL*100)+'%"></i></div><small style="color:#7a6c94">'+(hit||!left?"&#127881; "+t("Daily goal achieved!"):inr(left)+" "+t("to go"))+'</small></div>'+
   '<div class="pfx"><button class="btn" id="pdn">'+t("Done")+'</button></div>';
   setTimeout(function(){var i=document.querySelector("#payv .gb i");if(i)i.style.width=pct+"%"},60);
-  $("pdn").onclick=function(){pclose();sheet("");S.demo=0;online(true)}}
+  $("pdn").onclick=function(){pclose();sheet("");S.demo=0;S.trip=null;S.offer=null;S.r=null;S.rid=null;online(true)}}
  draw()}
 var _t=trip;trip=function(i){if(i==4){S.trip=1;sheet("");return payUI()}return _t(i)};
 eInit();stats();hist();

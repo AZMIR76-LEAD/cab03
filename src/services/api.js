@@ -102,7 +102,7 @@ export const RideXAPI = {
     body: JSON.stringify(bookingData),
   }),
 
-  getActiveRide: () => request('/rides/active'),
+  getActiveRide: (rideId = '') => request(rideId ? `/rides/active?rideId=${encodeURIComponent(rideId)}` : '/rides/active'),
 
   advanceSimulation: () => request('/rides/advance-simulation', {
     method: 'POST',

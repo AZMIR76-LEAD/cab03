@@ -117,6 +117,9 @@ export function emitRideEvent(rideId, eventName, data) {
   // STRICT ROOM ISOLATION: Only broadcast to clients subscribed to this ride's specific room
   if (rideId) {
     ioInstance.to(`ride:${rideId}`).emit(eventName, data);
+    if (eventName === 'ride:cancelled') {
+      ioInstance.to('drivers').emit(eventName, data);
+    }
   } else {
     ioInstance.emit(eventName, data);
   }
@@ -132,12 +135,13 @@ export function broadcastRideOffer(offerData) {
 
   const normalizeCat = (cat) => {
     if (!cat) return '';
-    const c = String(cat).toLowerCase();
+    const c = String(cat).toLowerCase().trim();
+    if (c === 'all') return '';
     if (c.includes('suv')) return 'suv';
     if (c.includes('mini')) return 'mini';
     if (c.includes('premium')) return 'premium';
     if (c.includes('sedan')) return 'sedan';
-    return c.trim();
+    return c;
   };
 
   const offerCat = normalizeCat(offerData.category || offerData.vehicleType || offerData.categoryName);

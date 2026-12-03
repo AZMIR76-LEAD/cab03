@@ -90,12 +90,13 @@ export class RidesController {
 
     const normalizeCat = (cat) => {
       if (!cat) return '';
-      const c = String(cat).toLowerCase();
+      const c = String(cat).toLowerCase().trim();
+      if (c === 'all') return '';
       if (c.includes('suv')) return 'suv';
       if (c.includes('mini')) return 'mini';
       if (c.includes('premium')) return 'premium';
       if (c.includes('sedan')) return 'sedan';
-      return c.trim();
+      return c;
     };
 
     const targetCategory = normalizeCat(category);
