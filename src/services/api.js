@@ -1,22 +1,24 @@
 import { Capacitor } from '@capacitor/core';
 
 // Resolve backend server origin dynamically:
-const getServerBase = () => {
+export const getServerBase = () => {
   if (typeof localStorage !== 'undefined') {
     const custom = localStorage.getItem('fg_backend_url');
     if (custom) return custom.replace(/\/+$/, '');
   }
-  if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
-  }
   if (Capacitor.isNativePlatform()) {
-    // Default to the computer's local Wi-Fi IP for physical phone testing, with 10.0.2.2 fallback for emulator
+    if (import.meta.env.VITE_API_URL) {
+      return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
+    }
     return 'http://10.19.111.166:5000';
+  }
+  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return window.location.port === '5000' ? '' : 'http://127.0.0.1:5000';
   }
   return '';
 };
 
-const API_BASE = `${getServerBase()}/api`;
+const getApiBase = () => `${getServerBase()}/api`;
 
 async function request(endpoint, options = {}) {
   try {
@@ -25,7 +27,7 @@ async function request(endpoint, options = {}) {
       (typeof localStorage !== 'undefined' ? localStorage.getItem('fg_auth_token') : null);
     const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
 
-    const res = await fetch(`${API_BASE}${endpoint}`, {
+    const res = await fetch(`${getApiBase()}${endpoint}`, {
       headers: {
         'Content-Type': 'application/json',
         ...authHeaders,
@@ -36,7 +38,9 @@ async function request(endpoint, options = {}) {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || `Request failed with status ${res.status}`);
+      const err = new Error(errData.error || `Request failed with status ${res.status}`);
+      err.status = res.status;
+      throw err;
     }
 
     return await res.json();
@@ -66,10 +70,16 @@ export const RideXAPI = {
     body: JSON.stringify(socialData),
   }),
 
-  sendOtp: (phone, mode = 'login') => request('/auth/send-otp', {
-    method: 'POST',
-    body: JSON.stringify({ phone, mode }),
-  }),
+  sendOtp: (phoneOrOpts, mode = 'login') => {
+    const payload =
+      phoneOrOpts && typeof phoneOrOpts === 'object'
+        ? phoneOrOpts
+        : { phone: phoneOrOpts, mode };
+    return request('/auth/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 
   verifyOtp: (phone, otp, name = '', email = '', mode = 'login') => request('/auth/verify-otp', {
     method: 'POST',

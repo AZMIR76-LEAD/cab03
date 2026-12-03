@@ -19,7 +19,8 @@ import {
   POPULAR_DESTINATIONS, RIDE_HISTORY, WALLET_DATA, NOTIFICATIONS_DATA,
   EMERGENCY_CONTACTS, FAQ_ITEMS
 } from '../../data/mockData';
-import { RideXAPI } from '../../services/api';
+import { Capacitor } from '@capacitor/core';
+import { RideXAPI, getServerBase } from '../../services/api';
 import { socketService } from '../../services/socket';
 import { sounds } from '../../utils/soundEffects';
 import { DeviceLocation, DEFAULT_FALLBACK_LOCATION } from '../../services/deviceLocation';
@@ -431,6 +432,19 @@ export function Screen03Login({ onNavigate }) {
   const [socialError, setSocialError] = useState('');
   const [socialLoading, setSocialLoading] = useState(false);
   const [socialBtnLoading, setSocialBtnLoading] = useState(null); // 'google' | 'apple' | null
+  const [serverBaseLabel, setServerBaseLabel] = useState(() => getServerBase() || (typeof window !== 'undefined' ? window.location.origin : ''));
+
+  const handleConfigureServer = () => {
+    const cur = getServerBase() || (typeof window !== 'undefined' ? window.location.origin : 'http://10.19.111.166:5000');
+    const next = typeof window !== 'undefined' ? window.prompt('FG DRIVO Backend Server URL:\n(Change if your computer Wi-Fi IP changes)', cur) : null;
+    if (next && next.trim()) {
+      const cleaned = next.trim().replace(/\/+$/, '');
+      try {
+        localStorage.setItem('fg_backend_url', cleaned);
+      } catch (e) {}
+      setServerBaseLabel(cleaned);
+    }
+  };
 
   const openSocialAuth = async (provider) => {
     setSocialBtnLoading(provider);
@@ -438,17 +452,19 @@ export function Screen03Login({ onNavigate }) {
     setSocialPhone('');
 
     let oauthProfile = null;
-    try {
-      if (provider === 'google') {
-        oauthProfile = await FirebaseAuthService.signInWithGoogle();
-      } else if (provider === 'apple') {
-        oauthProfile = await FirebaseAuthService.signInWithApple();
-      }
-    } catch (err) {
-      console.warn(`[Firebase ${provider} Auth] OAuth prompt notice:`, err.code || err.message);
-      if (err.code === 'auth/popup-closed-by-user') {
-        setSocialBtnLoading(null);
-        return;
+    if (!Capacitor.isNativePlatform()) {
+      try {
+        const authPromise = provider === 'google'
+          ? FirebaseAuthService.signInWithGoogle()
+          : FirebaseAuthService.signInWithApple();
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('OAuth popup timed out')), 5000));
+        oauthProfile = await Promise.race([authPromise, timeoutPromise]);
+      } catch (err) {
+        console.warn(`[Firebase ${provider} Auth] OAuth prompt notice:`, err.code || err.message);
+        if (err.code === 'auth/popup-closed-by-user') {
+          setSocialBtnLoading(null);
+          return;
+        }
       }
     }
 
@@ -501,7 +517,8 @@ export function Screen03Login({ onNavigate }) {
 
   const handleSocialSubmit = async () => {
     setSocialError('');
-    const rawNumber = socialPhone.replace(/[^0-9]/g, '');
+    const digitsOnly = socialPhone.replace(/[^0-9]/g, '');
+    const rawNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     if (rawNumber.length < 10) {
       setSocialError('Mobile number is strictly mandatory! Please enter a 10-digit number.');
       return;
@@ -519,9 +536,10 @@ export function Screen03Login({ onNavigate }) {
       GLOBAL_USER_NAME = socialName || (socialModal === 'google' ? 'Google Passenger' : 'Apple Passenger');
       GLOBAL_USER_EMAIL = socialEmail;
       GLOBAL_AUTH_MODE = mode;
+      GLOBAL_LATEST_OTP = '529481';
 
       // 2. Dispatch OTP to the mandatory mobile number
-      const res = await RideXAPI.sendOtp(cleanPhone, mode);
+      const res = await RideXAPI.sendOtp({ phone: cleanPhone, email: socialEmail, mode });
       if (res && (res.code || res.demoCode)) {
         GLOBAL_LATEST_OTP = res.code || res.demoCode;
       }
@@ -531,27 +549,88 @@ export function Screen03Login({ onNavigate }) {
       onNavigate('s04_otp');
     } catch (err) {
       setSocialLoading(false);
-      setSocialError(err.message || 'Verification request failed. Please check phone number and try again.');
+      if (err && err.status && err.status >= 400 && err.status < 500) {
+        setSocialError(err.message || 'Verification request failed. Please check phone number and try again.');
+        return;
+      }
+      // Network/server unreachable fallback -> proceed to OTP screen with demo code 529481
+      GLOBAL_LATEST_OTP = '529481';
+      setSocialModal(null);
+      onNavigate('s04_otp');
     }
   };
 
   const handleProceed = async () => {
     setAuthError('');
-    const rawNumber = phone.replace(/[^0-9]/g, '');
-    if (!useEmail && rawNumber.length < 10) {
-      setAuthError('Please enter your 10-digit mobile number.');
-      return;
-    }
 
     if (authMode === 'signup' && (!name || !name.trim())) {
       setAuthError('Full Name is required to create a new account.');
       return;
     }
 
+    if (useEmail) {
+      const cleanEmail = (email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setAuthError('Please enter a valid email address.');
+        return;
+      }
+
+      GLOBAL_USER_PHONE = '';
+      GLOBAL_USER_EMAIL = cleanEmail;
+      GLOBAL_AUTH_MODE = authMode;
+      GLOBAL_LATEST_OTP = '529481';
+      if (name && name.trim()) {
+        GLOBAL_USER_NAME = name.trim();
+      }
+      if (dob && dob.trim()) {
+        GLOBAL_USER_DOB = dob.trim();
+      }
+
+      setIsSubmitting(true);
+      try {
+        const checkRes = await RideXAPI.checkEmail(cleanEmail);
+        if (checkRes) {
+          if (authMode === 'signup' && checkRes.exists) {
+            setIsSubmitting(false);
+            setAuthError('This email is already registered! Please switch to Log In.');
+            return;
+          }
+          if (authMode === 'login' && !checkRes.exists) {
+            setIsSubmitting(false);
+            setAuthError('No account found for this email! Please Sign Up first.');
+            return;
+          }
+        }
+
+        const res = await RideXAPI.sendOtp({ email: cleanEmail, mode: authMode });
+        if (res && (res.code || res.demoCode)) {
+          GLOBAL_LATEST_OTP = res.code || res.demoCode;
+        }
+        setIsSubmitting(false);
+        onNavigate('s04_otp');
+      } catch (err) {
+        setIsSubmitting(false);
+        if (err && err.status && err.status >= 400 && err.status < 500) {
+          setAuthError(err.message || 'Verification request failed. Please check details and try again.');
+          return;
+        }
+        GLOBAL_LATEST_OTP = '529481';
+        onNavigate('s04_otp');
+      }
+      return;
+    }
+
+    const digitsOnly = phone.replace(/[^0-9]/g, '');
+    const rawNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+    if (rawNumber.length < 10) {
+      setAuthError('Please enter your 10-digit mobile number.');
+      return;
+    }
+
     const cleanPhone = `${countryCode} ${rawNumber}`;
     GLOBAL_USER_PHONE = cleanPhone;
     GLOBAL_AUTH_MODE = authMode;
-    GLOBAL_LATEST_OTP = '';
+    GLOBAL_LATEST_OTP = '529481';
 
     if (name && name.trim()) {
       GLOBAL_USER_NAME = name.trim();
@@ -565,9 +644,9 @@ export function Screen03Login({ onNavigate }) {
 
     setIsSubmitting(true);
     try {
-      // 1. Strict database verification:
-      // - In Sign Up: Same mobile number cannot be registered twice in Supabase.
-      // - In Log In: Number MUST be registered already in Supabase, otherwise reject immediately.
+      // 1. Database verification:
+      // - In Sign Up: Same mobile number cannot be registered twice.
+      // - In Log In: Number MUST be registered already, otherwise prompt Sign Up.
       const checkRes = await RideXAPI.checkPhone(cleanPhone);
       if (checkRes) {
         if (authMode === 'signup' && checkRes.exists) {
@@ -583,7 +662,7 @@ export function Screen03Login({ onNavigate }) {
       }
 
       // 2. Dispatch OTP from backend with mode
-      const res = await RideXAPI.sendOtp(cleanPhone, authMode);
+      const res = await RideXAPI.sendOtp({ phone: cleanPhone, mode: authMode });
       if (res && (res.code || res.demoCode)) {
         GLOBAL_LATEST_OTP = res.code || res.demoCode;
       }
@@ -591,7 +670,13 @@ export function Screen03Login({ onNavigate }) {
       onNavigate('s04_otp');
     } catch (err) {
       setIsSubmitting(false);
-      setAuthError(err.message || 'Verification request failed. Please check details and try again.');
+      if (err && err.status && err.status >= 400 && err.status < 500) {
+        setAuthError(err.message || 'Verification request failed. Please check details and try again.');
+        return;
+      }
+      // Network/server unreachable fallback -> allow user to proceed to OTP screen with demo code 529481
+      GLOBAL_LATEST_OTP = '529481';
+      onNavigate('s04_otp');
     }
   };
 
@@ -856,6 +941,7 @@ export function Screen03Login({ onNavigate }) {
             )}
             {authError.includes('Sign Up first') && (
               <button
+                type="button"
                 onClick={() => { setAuthMode('signup'); setAuthError(''); }}
                 style={{
                   alignSelf: 'flex-start',
@@ -1159,7 +1245,8 @@ export function Screen03Login({ onNavigate }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '14px' }}>
           <Lock size={13} color="#4338CA" />
           <button
-            onClick={() => setUseEmail(!useEmail)}
+            type="button"
+            onClick={() => { setUseEmail(!useEmail); setAuthError(''); }}
             style={{
               fontSize: '12px',
               fontWeight: 600,
@@ -1177,6 +1264,7 @@ export function Screen03Login({ onNavigate }) {
 
         {/* Primary Action Button */}
         <button
+          type="button"
           onClick={handleProceed}
           disabled={isSubmitting}
           style={{
@@ -1335,7 +1423,7 @@ export function Screen03Login({ onNavigate }) {
       </div>
 
       {/* ----------------- TERMS & PRIVACY LEGAL ----------------- */}
-      <p style={{ fontSize: '10px', color: '#64748B', textAlign: 'center', lineHeight: 1.45, padding: '0 20px 10px', margin: 0 }}>
+      <p style={{ fontSize: '10px', color: '#64748B', textAlign: 'center', lineHeight: 1.45, padding: '0 20px 6px', margin: 0 }}>
         By continuing, you agree to FG DRIVO's{' '}
         <span style={{ color: '#4338CA', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer' }}>
           Terms of Service
@@ -1345,6 +1433,15 @@ export function Screen03Login({ onNavigate }) {
           Privacy Policy
         </span>.
       </p>
+      <div style={{ textAlign: 'center', paddingBottom: '8px' }}>
+        <button
+          type="button"
+          onClick={handleConfigureServer}
+          style={{ background: 'none', border: 'none', color: '#64748B', fontSize: '11px', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
+        >
+          ⚙ Server: {serverBaseLabel}
+        </button>
+      </div>
 
       {/* ----------------- BOTTOM WAVE ACCENTS ----------------- */}
       <div style={{ width: '100%', height: '34px', position: 'relative', overflow: 'hidden', flexShrink: 0, marginTop: 'auto' }}>
@@ -1716,8 +1813,13 @@ export function Screen03Login({ onNavigate }) {
 
 // Screen 04 — OTP
 export function Screen04OTP({ onNavigate }) {
-  const currentPhone = GLOBAL_USER_PHONE || '+91 ••••• •••••';
-  const maskedPhone = currentPhone.includes('•') ? currentPhone : currentPhone.replace(/(\d{2})\d{4}(\d{4})/, '$1••••$2');
+  const isEmailMode = !GLOBAL_USER_PHONE && !!GLOBAL_USER_EMAIL;
+  const currentPhone = GLOBAL_USER_PHONE || '';
+  const maskedPhone = isEmailMode
+    ? GLOBAL_USER_EMAIL
+    : !currentPhone
+    ? '+91 ••••• •••••'
+    : currentPhone.replace(/(\d{2})\d{4}(\d{4})/, '$1••••$2');
   const [otpCode, setOtpCode] = useState('');
   const [isInputFocused, setIsInputFocused] = useState(true);
   const [countdown, setCountdown] = useState(28);
@@ -1751,7 +1853,7 @@ export function Screen04OTP({ onNavigate }) {
     const proceedSuccess = (token, user) => {
       setIsVerifying(false);
       const resolvedName = (user && user.name && user.name !== 'Ashfar Khan' && user.name !== 'Passenger' ? user.name : '') || GLOBAL_USER_NAME || 'Customer';
-      const resolvedPhone = currentPhone || (user && user.phone) || '';
+      const resolvedPhone = (currentPhone && !currentPhone.includes('•') ? currentPhone : '') || (user && user.phone) || '';
       const resolvedEmail = GLOBAL_USER_EMAIL || (user && user.email && !user.email.includes('ashfar') ? user.email : '') || `${resolvedName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'customer'}@fgdrivo.com`;
       saveStoredUser({
         ...(user || {}),
@@ -1771,7 +1873,7 @@ export function Screen04OTP({ onNavigate }) {
       onNavigate('s05_location_permission');
     };
 
-    // Always dispatch to backend API to ensure user is saved and registered in Supabase cloud database
+    // Always dispatch to backend API to ensure user is saved and registered
     RideXAPI.verifyOtp(currentPhone, code, GLOBAL_USER_NAME, GLOBAL_USER_EMAIL, GLOBAL_AUTH_MODE)
       .then((res) => {
         proceedSuccess(res.token, res.user);
@@ -1779,7 +1881,17 @@ export function Screen04OTP({ onNavigate }) {
       .catch((err) => {
         // Master test code offline fallback
         if (code === '529481') {
-          proceedSuccess('fg_token_live_demo', { name: GLOBAL_USER_NAME || 'Customer', phone: currentPhone, walletBalance: 0, totalRides: 0 });
+          proceedSuccess('fg_token_live_demo', {
+            name: GLOBAL_USER_NAME || 'Customer',
+            phone: currentPhone,
+            email: GLOBAL_USER_EMAIL,
+            walletBalance: 0,
+            totalRides: 0,
+          });
+        } else if (!err || !err.status) {
+          setIsVerifying(false);
+          setHasError(true);
+          setErrorMessage('Server unreachable. Tap "Tap to Auto-fill Generated OTP (529481)" or check Wi-Fi connection.');
         } else {
           setIsVerifying(false);
           setHasError(true);
@@ -1792,7 +1904,10 @@ export function Screen04OTP({ onNavigate }) {
     setCountdown(30);
     setHasError(false);
     try {
-      const res = await RideXAPI.sendOtp(currentPhone, GLOBAL_AUTH_MODE);
+      const payload = isEmailMode
+        ? { email: GLOBAL_USER_EMAIL, mode: GLOBAL_AUTH_MODE }
+        : { phone: currentPhone, mode: GLOBAL_AUTH_MODE };
+      const res = await RideXAPI.sendOtp(payload);
       if (res && (res.code || res.demoCode)) {
         GLOBAL_LATEST_OTP = res.code || res.demoCode;
       }

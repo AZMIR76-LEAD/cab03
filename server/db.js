@@ -422,6 +422,17 @@ class DatabaseManager {
       }
     }
 
+    if (this.data.users && tenDigits) {
+      if (this.data.users[tenDigits]) return this.data.users[tenDigits];
+      for (const key of Object.keys(this.data.users)) {
+        const u = this.data.users[key];
+        if (u && u.phone) {
+          const d = String(u.phone).replace(/[^0-9]/g, '').slice(-10);
+          if (d && d === tenDigits) return u;
+        }
+      }
+    }
+
     const localUser = this.data.user;
     if (localUser && localUser.phone) {
       const localDigits = localUser.phone.replace(/[^0-9]/g, '').slice(-10);
@@ -462,6 +473,14 @@ class DatabaseManager {
       }
     }
 
+    if (this.data.users) {
+      if (this.data.users[cleanEmail]) return this.data.users[cleanEmail];
+      for (const key of Object.keys(this.data.users)) {
+        const u = this.data.users[key];
+        if (u && u.email && u.email.toLowerCase() === cleanEmail) return u;
+      }
+    }
+
     const localUser = this.data.user;
     if (localUser && localUser.email && localUser.email.toLowerCase() === cleanEmail) {
       return localUser;
@@ -470,9 +489,9 @@ class DatabaseManager {
   }
 
   async createUser({ phone, name, email }) {
-    const cleanPhone = phone.trim();
+    const cleanPhone = (phone || '').trim();
     const cleanName = (name || '').trim();
-    const cleanEmail = (email || '').trim();
+    const cleanEmail = (email || '').trim().toLowerCase();
     const newId = `USR-${Math.floor(1000 + Math.random() * 9000)}`;
     const userName = cleanName || 'Customer';
     const greetingName = userName.split(' ')[0];
@@ -505,6 +524,7 @@ class DatabaseManager {
     const tenDigitsClean = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
     this.data.users[newId] = newUser;
     if (tenDigitsClean) this.data.users[tenDigitsClean] = newUser;
+    if (userEmail) this.data.users[userEmail.toLowerCase()] = newUser;
     this.set('user', newUser);
     this.set('rides', []);
     if (this.data.wallet) {

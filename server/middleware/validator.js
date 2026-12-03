@@ -2,20 +2,24 @@
 import { ApiError } from './errorHandler.js';
 
 export function validateSendOtp(req, res, next) {
-  const { phone } = req.body;
-  if (!phone || typeof phone !== 'string' || phone.trim().length < 8) {
-    throw new ApiError('A valid mobile phone number is required to dispatch OTP.', 400);
+  const { phone, email } = req.body;
+  const hasValidPhone = typeof phone === 'string' && phone.replace(/[^0-9]/g, '').length >= 8;
+  const hasValidEmail = typeof email === 'string' && email.includes('@') && email.trim().length >= 5;
+  if (!hasValidPhone && !hasValidEmail) {
+    throw new ApiError('A valid mobile phone number or email address is required to dispatch OTP.', 400);
   }
   next();
 }
 
 export function validateVerifyOtp(req, res, next) {
-  const { phone, otp } = req.body;
-  if (!phone || typeof phone !== 'string') {
-    throw new ApiError('Phone number is required for verification.', 400);
+  const { phone, email, otp } = req.body;
+  const hasPhone = typeof phone === 'string' && phone.trim().length > 0;
+  const hasEmail = typeof email === 'string' && email.includes('@');
+  if (!hasPhone && !hasEmail) {
+    throw new ApiError('Phone number or email address is required for verification.', 400);
   }
   if (!otp || typeof otp !== 'string' || otp.trim().length < 4) {
-    throw new ApiError('A valid 6-digit verification code is required.', 400);
+    throw new ApiError('A valid verification code is required.', 400);
   }
   next();
 }

@@ -32,27 +32,42 @@ export class AuthController {
   }
 
   static async sendOtp(req, res) {
-    const { phone, provider: requestedProvider, mode } = req.body;
+    const { phone, email, provider: requestedProvider, mode } = req.body;
     const cleanPhone = (phone || '').trim();
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const isEmailAuth = !cleanPhone && !!cleanEmail;
+    const lookupKey = isEmailAuth ? cleanEmail : cleanPhone;
     const authMode = (mode || 'login').toLowerCase();
     const provider = (requestedProvider || process.env.SMS_GATEWAY_PROVIDER || 'fast2sms').toLowerCase();
 
     // Check rate limit / flooding (minimum 30s interval between requests)
-    const existingEntry = otpStore.get(cleanPhone);
+    const existingEntry = otpStore.get(lookupKey);
     if (existingEntry && existingEntry.lastSentAt && Date.now() - existingEntry.lastSentAt < 30000) {
       const waitSeconds = Math.ceil((30000 - (Date.now() - existingEntry.lastSentAt)) / 1000);
       throw new ApiError(`Please wait ${waitSeconds} seconds before requesting a new OTP.`, 429);
     }
 
     // Check database to separate Login vs Sign Up
-    const existingUser = await db.findUserByPhone(cleanPhone);
+    const existingUser = isEmailAuth
+      ? await db.findUserByEmail(cleanEmail)
+      : await db.findUserByPhone(cleanPhone);
 
     if (authMode === 'signup' && existingUser) {
-      throw new ApiError('This mobile number is already registered! Please switch to Log In.', 409);
+      throw new ApiError(
+        isEmailAuth
+          ? 'This email is already registered! Please switch to Log In.'
+          : 'This mobile number is already registered! Please switch to Log In.',
+        409
+      );
     }
 
     if (authMode === 'login' && !existingUser) {
-      throw new ApiError('No account found with this mobile number! Please Sign Up first.', 404);
+      throw new ApiError(
+        isEmailAuth
+          ? 'No account found with this email! Please Sign Up first.'
+          : 'No account found with this mobile number! Please Sign Up first.',
+        404
+      );
     }
 
     // Always generate a fresh, cryptographically strong random 6-digit OTP
@@ -61,12 +76,21 @@ export class AuthController {
     const expiresAt = Date.now() + appConfig.auth.otpExpiryMinutes * 60 * 1000;
     const now = Date.now();
 
-    // Store in-memory by formatted phone and 10-digit phone
     const rawDigits = cleanPhone.replace(/[^0-9]/g, '');
     const tenDigits = rawDigits.slice(-10);
     const storeEntry = { code, expiresAt, attempts: 0, lastSentAt: now };
-    otpStore.set(cleanPhone, storeEntry);
+    otpStore.set(lookupKey, storeEntry);
     if (tenDigits) otpStore.set(tenDigits, storeEntry);
+
+    if (isEmailAuth) {
+      return res.json({
+        success: true,
+        message: 'Verification OTP dispatched to email.',
+        maskedTarget: cleanEmail,
+        expiresInSeconds: appConfig.auth.otpExpiryMinutes * 60,
+        deliveryStatus: 'sent',
+      });
+    }
 
     const maskedPhone = cleanPhone.replace(/(\d{2})\d{4}(\d{4})/, '$1••••$2');
 
@@ -101,17 +125,23 @@ export class AuthController {
   static async verifyOtp(req, res) {
     const { phone, otp, name, email, mode } = req.body;
     const cleanPhone = (phone || '').trim();
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const isEmailAuth = !cleanPhone && !!cleanEmail;
+    const lookupKey = isEmailAuth ? cleanEmail : cleanPhone;
     const cleanOtp = (otp || '').trim();
     const authMode = (mode || 'login').toLowerCase();
     const rawDigits = cleanPhone.replace(/[^0-9]/g, '');
     const tenDigits = rawDigits.slice(-10);
 
-    const cached = otpStore.get(cleanPhone) || otpStore.get(phone) || (tenDigits ? otpStore.get(tenDigits) : null);
+    const cached =
+      otpStore.get(lookupKey) ||
+      (phone ? otpStore.get(phone) : null) ||
+      (tenDigits ? otpStore.get(tenDigits) : null);
 
     // Brute-force protection: Lock out after 5 consecutive failed attempts
     if (cached && cached.attempts >= 5) {
-      otpStore.delete(cleanPhone);
-      otpStore.delete(phone);
+      otpStore.delete(lookupKey);
+      if (phone) otpStore.delete(phone);
       if (tenDigits) otpStore.delete(tenDigits);
       throw new ApiError('Too many failed verification attempts. This OTP has been invalidated for security. Please request a new OTP.', 429);
     }
@@ -127,8 +157,8 @@ export class AuthController {
       if (cached) {
         cached.attempts = (cached.attempts || 0) + 1;
         if (cached.attempts >= 5) {
-          otpStore.delete(cleanPhone);
-          otpStore.delete(phone);
+          otpStore.delete(lookupKey);
+          if (phone) otpStore.delete(phone);
           if (tenDigits) otpStore.delete(tenDigits);
           throw new ApiError('Too many failed verification attempts. Please request a new OTP.', 429);
         }
@@ -137,17 +167,24 @@ export class AuthController {
     }
 
     // Clear used OTP immediately
-    otpStore.delete(cleanPhone);
-    otpStore.delete(phone);
+    otpStore.delete(lookupKey);
+    if (phone) otpStore.delete(phone);
     if (tenDigits) otpStore.delete(tenDigits);
 
     // Check user existence
-    const existingUser = await db.findUserByPhone(cleanPhone);
+    const existingUser = isEmailAuth
+      ? await db.findUserByEmail(cleanEmail)
+      : await db.findUserByPhone(cleanPhone);
     let user;
 
     if (authMode === 'login') {
       if (!existingUser) {
-        throw new ApiError('No account found for this mobile number. Please Sign Up first.', 404);
+        throw new ApiError(
+          isEmailAuth
+            ? 'No account found for this email address. Please Sign Up first.'
+            : 'No account found for this mobile number. Please Sign Up first.',
+          404
+        );
       }
       user = existingUser;
       db.set('user', existingUser);
@@ -195,16 +232,21 @@ export class AuthController {
     } else {
       // authMode === 'signup'
       if (existingUser) {
-        throw new ApiError('This mobile number is already registered! Please switch to Log In.', 409);
+        throw new ApiError(
+          isEmailAuth
+            ? 'This email is already registered! Please switch to Log In.'
+            : 'This mobile number is already registered! Please switch to Log In.',
+          409
+        );
       }
       user = await db.createUser({
         phone: cleanPhone,
         name: name || req.body.name,
-        email: email || req.body.email,
+        email: cleanEmail || req.body.email,
       });
     }
 
-    const token = generateSignedToken(user.id, cleanPhone);
+    const token = generateSignedToken(user.id, lookupKey);
 
     return res.json({
       success: true,

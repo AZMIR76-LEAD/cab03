@@ -9,10 +9,10 @@ const getSocketUrl = () => {
     const custom = localStorage.getItem('fg_backend_url');
     if (custom) return custom.replace(/\/+$/, '');
   }
-  if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
-  }
   if (Capacitor.isNativePlatform()) {
+    if (import.meta.env.VITE_API_URL) {
+      return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
+    }
     return 'http://10.19.111.166:5000';
   }
   return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
