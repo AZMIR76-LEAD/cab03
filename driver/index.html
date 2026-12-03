@@ -9,9 +9,9 @@
 <meta name="apple-mobile-web-app-title" content="FG DRIVO Driver">
 <title>FG DRIVO | Drivers</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-<script>var LF=window.L;</script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" onload="if(window.L&&window.L.noConflict){window.LF=window.L.noConflict();}"></script>
+<script defer src="https://cdn.socket.io/4.7.5/socket.io.min.js" onload="if(typeof getDriverSocket==='function')getDriverSocket()"></script>
+<script>var LF=(window.L&&window.L.map)?window.L:null;</script>
 <style>
 html,body,#app{touch-action:manipulation;-webkit-user-select:none;user-select:none}input,select{-webkit-user-select:text;user-select:text}
 
@@ -1166,6 +1166,9 @@ input,select{border-color:#dfdeea;background:#fff}input:focus,select:focus{borde
     <p class="auth-terms-footer">
       By continuing, you agree to FG DRIVO's <a href="#terms">Terms of Service</a> &amp; <a href="#privacy">Privacy Policy</a>.
     </p>
+    <div style="text-align:center;margin-top:8px;">
+      <button type="button" id="btn-auth-server" style="background:none;border:0;color:#7a6c94;font-size:11px;font-weight:700;cursor:pointer;text-decoration:underline;">&#9881; Server IP</button>
+    </div>
     <div class="auth-bottom-accent"></div>
   </div>
 
@@ -1407,12 +1410,29 @@ $("auth-email-link").onclick = function() {
 };
 
 $("btn-social-google").onclick = $("btn-social-apple").onclick = function() {
-  $("ph-input").value = "9876543210";
-  $("auth-name").value = "Murugan K";
-  $("auth-dob").value = "1994-06-15";
-  setAuthTab("login");
-  $("btn-auth-main").click();
+  var ph = "9876543210";
+  S.ph = ph;
+  if ($("ph-input")) $("ph-input").value = ph;
+  S.me = Object.assign({}, CO[ph], { ph: "", phone: ph, ok: 1 });
+  S.st = "approved";
+  try {
+    localStorage.setItem("fg_driver_session", JSON.stringify(S.me));
+    localStorage.setItem("fg_driver_ph", ph);
+  } catch(e){}
+  enter();
 };
+
+if ($("btn-auth-server")) {
+  $("btn-auth-server").textContent = "⚙ Server: " + (getBackendBase() || location.origin);
+  $("btn-auth-server").onclick = function() {
+    var curUrl = getBackendBase();
+    var nu = prompt("FG DRIVO Backend Server Endpoint:\n(Change this if your computer Wi-Fi IP changes)", curUrl);
+    if (nu && nu.trim()) {
+      localStorage.setItem('fg_backend_url', nu.trim());
+      this.textContent = "⚙ Server: " + getBackendBase();
+    }
+  };
+}
 
 qa(".quick-login-btn").forEach(function(btn) {
   btn.onclick = function() {
@@ -1423,9 +1443,9 @@ qa(".quick-login-btn").forEach(function(btn) {
     S.ph = ph;
     if ($("ph-input")) $("ph-input").value = ph;
     if (CO[ph]) {
-      S.me = Object.assign({}, CO[ph], { ph: ph });
+      S.me = Object.assign({}, CO[ph], { ph: "", phone: ph, ok: 1 });
     } else {
-      S.me = { n: nm, c: "Dindigul", vt: vt, vn: vn, vd: "FG DRIVO Driver", y: 2024, ph: ph, ok: 1 };
+      S.me = { n: nm, c: "Dindigul", vt: vt, vn: vn, vd: "FG DRIVO Driver", y: 2024, ph: "", phone: ph, ok: 1 };
     }
     S.st = "approved";
     try {
@@ -1650,7 +1670,7 @@ function getBackendBase() {
     if (custom) return custom.replace(/\/+$/, '');
   } catch(e){}
   if (typeof window.Capacitor !== 'undefined' || location.protocol === 'file:') {
-    return 'http://172.16.1.30:5000';
+    return 'http://10.19.111.166:5000';
   }
   if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
     return location.port === '5000' ? '' : 'http://127.0.0.1:5000';
@@ -1693,7 +1713,7 @@ function afterOtp(){
     D = merge(l.D);
     S.me = meOf(D, l);
   } else if (CO[S.ph]) {
-    S.me = Object.assign({}, CO[S.ph], { ph: S.ph });
+    S.me = Object.assign({}, CO[S.ph], { ph: CO[S.ph].ph || "", phone: S.ph, ok: 1 });
   } else if (s && s.status == "approved") {
     D = merge(s.D);
     S.me = meOf(D, s);
@@ -1706,7 +1726,8 @@ function afterOtp(){
       vn: "TN 57 " + (S.ph ? S.ph.slice(-4) : "4821"),
       vd: "FG DRIVO Driver",
       y: 2024,
-      ph: S.ph,
+      ph: "",
+      phone: S.ph,
       ok: 1
     };
   }
@@ -1730,8 +1751,8 @@ $("loc-sk").onclick=function(){S.loc={na:1};locGate()};
 /* ---------- live location + real rides ---------- */
 function pushLoc(){if(S.ph&&S.loc&&S.loc.lat)api("POST","/api/driver/"+S.ph+"/location",{lat:S.loc.lat,lng:S.loc.lng,online:S.on},function(){})}
 function watchLoc(){if(S.wid||!navigator.geolocation)return;S.wid=navigator.geolocation.watchPosition(function(p){S.loc={lat:p.coords.latitude,lng:p.coords.longitude};var n=Date.now();if(n-(S.lp||0)>4000){S.lp=n;pushLoc()}},function(){},{enableHighAccuracy:true,maximumAge:5000})}
-function startPoll(){clearInterval(S.pl);S.pl=setInterval(function(){if(S.trip||S.offer||$("sheet").classList.contains("up"))return;var dPh=S.ph||(S.me&&S.me.ph)||"9876543210";var dId="DRV-"+dPh.slice(-4);api("GET","/api/driver/"+dPh+"/ride?driverId="+dId,null,function(r){var x=r&&r.ride;if(x&&x.status=="offered"&&!S.trip&&!S.offer&&!$("sheet").classList.contains("up")){if(x.id&&S.declined&&S.declined[x.id])return;var myVt=((S.me&&S.me.vt)||(D.city&&D.city.vt)||"").toLowerCase();var rideCat=(x.category||x.vehicleType||"").toLowerCase();function catNorm(c){if(!c)return "";if(c.indexOf("suv")!==-1)return "suv";if(c.indexOf("mini")!==-1)return "mini";if(c.indexOf("premium")!==-1)return "premium";if(c.indexOf("sedan")!==-1)return "sedan";return c;}var dC=catNorm(myVt),rC=catNorm(rideCat);if(dC&&rC&&dC!==rC)return;S.offer=[x.pickup,x.drop,x.km,x.fare];S.rid=x.id;S.rn=x.rn;S.rd=x.pd;S.cp=x.cp;S.pk=[x.plat,x.plng];S.dk=[x.dlat,x.dlng];req()}})},3000)}
-var _t=trip;trip=function(i){var a={1:"arrived",4:"complete"}[i];if(a&&S.rid){var dPh=S.ph||(S.me&&S.me.ph)||"9876543210";api("POST","/api/ride/"+S.rid+"/"+a,{ph:dPh},function(){});}if(i==4){var f=S.rid;S.rid=null}_t(i)};
+function startPoll(){clearInterval(S.pl);S.pl=setInterval(function(){if(S.trip||S.offer||$("sheet").classList.contains("up"))return;var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";var dId="DRV-"+dPh.slice(-4);api("GET","/api/driver/"+dPh+"/ride?driverId="+dId,null,function(r){var x=r&&r.ride;if(x&&x.status=="offered"&&!S.trip&&!S.offer&&!$("sheet").classList.contains("up")){if(x.id&&S.declined&&S.declined[x.id])return;var myVt=((S.me&&S.me.vt)||(D.city&&D.city.vt)||"").toLowerCase();var rideCat=(x.category||x.vehicleType||"").toLowerCase();function catNorm(c){if(!c)return "";if(c.indexOf("suv")!==-1)return "suv";if(c.indexOf("mini")!==-1)return "mini";if(c.indexOf("premium")!==-1)return "premium";if(c.indexOf("sedan")!==-1)return "sedan";return c;}var dC=catNorm(myVt),rC=catNorm(rideCat);if(dC&&rC&&dC!==rC)return;S.offer=[x.pickup,x.drop,x.km,x.fare];S.rid=x.id;S.rn=x.rn;S.rd=x.pd;S.cp=x.cp;S.pk=[x.plat,x.plng];S.dk=[x.dlat,x.dlng];req()}})},3000)}
+var _t=trip;trip=function(i){var a={1:"arrived",4:"complete"}[i];if(a&&S.rid){var dPh=S.ph||(S.me&&S.me.phone)||"9876543210";api("POST","/api/ride/"+S.rid+"/"+a,{ph:dPh},function(){});}if(i==4){var f=S.rid;S.rid=null}_t(i)};
 if(S.loc&&S.loc.lat)watchLoc();
 
 /* photos stay on this device, never sent to the server */
@@ -1758,7 +1779,7 @@ function mkBase(M,attr){
  function use(){if(cur)M.removeLayer(cur);er=0;cur=LF.tileLayer(P[i][0],{maxNativeZoom:P[i][1],maxZoom:19,attribution:attr?P[i][2]:""}).addTo(M);
   cur.on("tileerror",function(){if(++er>=3&&i<P.length-1){i++;use()}})}
  use()}
-function mapLib(cb){if(window.LF)return cb();var l=document.createElement("link");l.rel="stylesheet";l.href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";document.head.appendChild(l);var sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";sc.onload=function(){var x=window.L;window.LF=x&&x.noConflict?x.noConflict():x;cb()};sc.onerror=function(){cb()};document.head.appendChild(sc)}
+function mapLib(cb){if(window.LF&&window.LF.map)return cb();if(window.L&&window.L.noConflict){window.LF=window.L.noConflict();if(window.LF&&window.LF.map)return cb();}var l=document.createElement("link");l.rel="stylesheet";l.href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";document.head.appendChild(l);var sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";sc.onload=function(){var x=window.L;window.LF=(x&&x.noConflict)?x.noConflict():(x&&x.map?x:null);cb()};sc.onerror=function(){cb()};document.head.appendChild(sc)}
 function mapInit(){if(MP||!$("rmap"))return;mapLib(function(){if(MP)return;if(!window.LF)return mapMsg("Map could not load. Please check your internet.");var c=S.loc&&S.loc.lat?[S.loc.lat,S.loc.lng]:[10.3624,77.9695];
  MP=LF.map("rmap",{zoomControl:false}).setView(c,14);mkBase(MP,1);
  MK=LF.marker(c,{icon:LF.divIcon({className:"",html:'<div class="me"></div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(MP);setTimeout(function(){MP.invalidateSize();mapMove();if(S.on)hot(1)},250)})}
