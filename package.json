@@ -13,6 +13,7 @@
     "test:system": "node --test tests/system/*.test.js",
     "test:acceptance": "node --test tests/acceptance/*.test.js",
     "build": "vite build",
+    "postbuild": "node server/scripts/syncDriverDist.js",
     "preview": "vite preview",
     "db:migrate": "node server/scripts/migrate.js",
     "android:sync": "npm run build && npx cap sync android",

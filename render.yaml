@@ -5,6 +5,7 @@ services:
     plan: free
     buildCommand: npm install && npm run build
     startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
@@ -13,11 +14,20 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: fg-drivo-db
+          property: connectionString
       - key: VITE_GOOGLE_MAPS_API_KEY
         sync: false
+      - key: GOOGLE_MAPS_SERVER_API_KEY
+        sync: false
       - key: SMS_GATEWAY_PROVIDER
-        value: fast2sms
+        value: mock
       - key: SMS_API_KEY
-        value: Hcv5M9hZaEniYXgyC30RWmtFrBJ6LGp2Q4jdqkSzlA7VNeufPUSlzAW9UQcsiwL25TxfD0EYN6J4VnqZ
+        sync: false
 
+databases:
+  - name: fg-drivo-db
+    plan: free
+    databaseName: fgdrivo
+    user: fgdrivo
