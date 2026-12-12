@@ -251,9 +251,6 @@ class DatabaseManager {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
 
-        ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
-        UPDATE users SET wallet_balance = 0.00 WHERE (wallet_balance = 250.00 OR wallet_balance = 195.00) AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id AND transactions.type = 'credit');
-
         CREATE TABLE IF NOT EXISTS drivers (
           id VARCHAR(64) PRIMARY KEY,
           name VARCHAR(128) NOT NULL,
@@ -308,6 +305,9 @@ class DatabaseManager {
           description TEXT,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
+
+        ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
+        UPDATE users SET wallet_balance = 0.00 WHERE (wallet_balance = 250.00 OR wallet_balance = 195.00) AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id AND transactions.type = 'credit');
 
         CREATE INDEX IF NOT EXISTS idx_rides_user_id ON rides(user_id);
         CREATE INDEX IF NOT EXISTS idx_rides_status ON rides(status);

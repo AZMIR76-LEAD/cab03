@@ -4,3 +4,7 @@ dist
 .env
 .env.local
 npm-debug.log
+apks
+android
+driver/android
+tests

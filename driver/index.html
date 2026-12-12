@@ -1162,7 +1162,7 @@ function getBackendBase(){
     if(c) return c.replace(/\/+$/,"");
   }catch(e){}
   if(typeof window.Capacitor!=="undefined" || location.protocol==="file:"){
-    return "http://10.113.157.166:5000";
+    return "https://fg-drivo-api-production.up.railway.app";
   }
   if(location.hostname==="localhost" || location.hostname==="127.0.0.1"){
     return location.port==="5000" ? "" : "http://127.0.0.1:5000";
