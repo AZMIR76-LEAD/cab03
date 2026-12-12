@@ -55,9 +55,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 
 #app{
-  position:relative;max-width:440px;height:100dvh;margin:0 auto;
+  position:relative;width:100%;max-width:100%;height:100%;height:100dvh;margin:0 auto;
   background:var(--bg);display:flex;flex-direction:column;overflow:hidden;
-  box-shadow:0 0 60px rgba(0,0,0,.45);
+}
+@media (min-width:560px){
+  #app{max-width:460px;box-shadow:0 0 60px rgba(0,0,0,.45);}
 }
 
 /* ---------- Buttons ---------- */
@@ -100,13 +102,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 /* ---------- Fullscreen Overlays ---------- */
 .scr{
-  position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;
-  background:var(--bg);overflow-y:auto;
+  position:absolute;inset:0;z-index:2100;display:flex;flex-direction:column;
+  background:var(--bg);overflow-y:auto;width:100%;height:100%;
 }
 
 /* ---------- 1. SPLASH ---------- */
 #s-splash{
-  z-index:60;background:radial-gradient(circle at 80% 15%,rgba(245,196,0,.22),transparent 45%),
+  z-index:2800;background:radial-gradient(circle at 80% 15%,rgba(245,196,0,.22),transparent 45%),
   radial-gradient(circle at 15% 85%,rgba(126,82,214,.42),transparent 50%),
   linear-gradient(155deg,var(--p-deep),var(--p-dark) 48%,var(--p));
   color:var(--w);align-items:center;justify-content:center;padding:28px;text-align:center;overflow:hidden;
@@ -257,7 +259,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 /* ---------- 4. DETAILS COLLECTING / KYC HUB (#reg & #frm) ---------- */
-#reg,#frm{background:var(--bg);z-index:30}
+#reg{background:var(--bg);z-index:2100}
+#frm{background:var(--bg);z-index:2150}
 .reg-hero{
   background:linear-gradient(145deg,var(--p-deep),var(--p) 65%,var(--v));
   color:var(--w);padding:16px 16px 20px;border-radius:0 0 26px 26px;flex:none;
@@ -315,11 +318,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .up-box span{background:rgba(255,255,255,.92);padding:6px 12px;border-radius:99px;box-shadow:0 3px 10px rgba(0,0,0,.12)}
 
 /* ---------- 5. MAIN COCKPIT (#home) ---------- */
-#home{position:relative;flex:1;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+#home{position:relative;flex:1;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);width:100%;height:100%;isolation:isolate;z-index:1}
 .top-bar{
   flex:none;background:linear-gradient(135deg,var(--p-deep),var(--p) 72%,var(--v));
-  color:var(--w);padding:12px 14px;display:flex;align-items:center;gap:10px;
-  box-shadow:0 6px 22px rgba(24,9,59,.24);z-index:10;
+  color:var(--w);padding:calc(12px + env(safe-area-inset-top)) 14px 12px;display:flex;align-items:center;gap:10px;
+  box-shadow:0 6px 22px rgba(24,9,59,.24);z-index:100;
 }
 .hb-btn{
   position:relative;width:42px;height:42px;border-radius:14px;border:1px solid rgba(255,255,255,.20);
@@ -348,7 +351,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .goal-pill i{display:block;height:4px;background:rgba(255,255,255,.22);border-radius:99px;margin-top:3px;overflow:hidden}
 .goal-pill b{display:block;height:100%;width:0;background:var(--y);transition:width .4s}
 
-.tab-wrap{flex:1;overflow-y:auto;padding:12px 14px 20px}
+.tab-wrap{flex:1;overflow-y:auto;padding:12px 14px 20px;position:relative;z-index:1;isolation:isolate}
 .tab{display:none}
 .tab.show{display:block}
 
@@ -407,9 +410,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .map-wrap{
   position:relative;height:218px;border-radius:22px;overflow:hidden;
   border:1.5px solid var(--border);background:var(--v-tint);margin-bottom:12px;
-  box-shadow:var(--shadow);
+  box-shadow:var(--shadow);isolation:isolate;z-index:1;
 }
-.map-wrap.full{position:fixed;inset:0;height:auto;z-index:44;border-radius:0;margin:0}
+.map-wrap.full{position:fixed;inset:0;height:auto;z-index:1900;border-radius:0;margin:0}
 #rmap{width:100%;height:100%}
 .mbt{
   position:absolute;z-index:500;width:42px;height:42px;border-radius:14px;
@@ -448,7 +451,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #nav{
   flex:none;display:grid;grid-template-columns:repeat(4,1fr);
   background:var(--w);border-top:1.5px solid var(--border);
-  padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:12;
+  padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:100;
   box-shadow:0 -6px 22px rgba(36,16,82,.08);
 }
 #nav button{
@@ -466,7 +469,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 /* ---------- Dispatch / Active Trip Bottom Sheet (#sheet) ---------- */
 #sheet{
-  position:absolute;left:0;right:0;bottom:0;z-index:35;background:var(--w);
+  position:absolute;left:0;right:0;bottom:0;z-index:2000;background:var(--w);
   border-radius:26px 26px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));
   box-shadow:0 -14px 42px rgba(24,9,59,.30);border-top:3px solid var(--y);
   transform:translateY(110%);transition:transform .26s cubic-bezier(.22,1,.36,1);
@@ -576,45 +579,46 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 /* ---------- Customer OTP Modal (#otpv), In-App Nav (#navv), Payment (#payv) ---------- */
 #otpv,#payv,#navv,#sumv{
-  position:absolute;inset:0;z-index:46;background:var(--bg);
-  display:flex;flex-direction:column;animation:slideUp .22s ease;
+  position:absolute;inset:0;z-index:2200;background:var(--bg);width:100%;height:100%;
+  display:flex;flex-direction:column;animation:slideUp .22s ease;isolation:isolate;
 }
+#otpv{overflow-y:auto}
 @keyframes slideUp{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
 
 #otpv .oh,#payv .ph{
   background:linear-gradient(145deg,var(--p-deep),var(--p) 70%,var(--v));
-  color:var(--w);padding:16px 16px 54px;display:flex;align-items:center;gap:12px;flex:none;
+  color:var(--w);padding:calc(16px + env(safe-area-inset-top)) 16px 52px;display:flex;align-items:center;gap:12px;flex:none;
 }
 #otpv .oc,#payv .pc{
-  margin:-38px 16px 0;background:var(--w);border-radius:22px;padding:16px;
+  margin:-36px 16px 0;background:var(--w);border-radius:22px;padding:16px;
   border:1px solid var(--border);box-shadow:var(--shadow);flex:none;
 }
-.ok-boxes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;max-width:280px;margin:14px auto}
+.ok-boxes{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;width:100%;max-width:296px;margin:18px auto 8px;padding:0 16px;flex:none}
 .ok-boxes span{
-  height:58px;border-radius:16px;border:2px solid var(--border);background:var(--w);
+  height:60px;border-radius:16px;border:2px solid var(--border);background:var(--w);
   display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:900;color:var(--p);
 }
 .ok-boxes span.fill{border-color:var(--p);background:var(--v-soft)}
 .ok-boxes span.cur{border-color:var(--y);box-shadow:0 0 0 3px rgba(245,196,0,.22)}
 .ok-pad{
-  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:300px;width:100%;
-  margin:auto auto 10px;padding:0 16px;
+  display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:100%;max-width:340px;
+  margin:auto auto 12px;padding:0 16px;flex:none;
 }
 .ok-pad button{
-  height:52px;border-radius:16px;border:1px solid var(--border);background:var(--w);
-  font-size:21px;font-weight:900;color:var(--ink);cursor:pointer;
+  height:54px;border-radius:16px;border:1px solid var(--border);background:var(--w);
+  font-size:22px;font-weight:900;color:var(--ink);cursor:pointer;
 }
 .ok-pad button:active{background:var(--v-soft)}
 
-#navmap{position:absolute;inset:0}
+#navmap{position:absolute;inset:0;z-index:1;isolation:isolate}
 #navv .nvt{
-  position:absolute;top:12px;left:12px;right:12px;z-index:1200;background:var(--w);
+  position:absolute;top:calc(12px + env(safe-area-inset-top));left:12px;right:12px;z-index:1500;background:var(--w);
   border-radius:18px;padding:10px 12px;display:flex;align-items:center;gap:10px;
   box-shadow:var(--shadow-lg);border:1px solid var(--border);
 }
 #navv .nvc{
-  position:absolute;left:0;right:0;bottom:0;z-index:1200;background:var(--w);
-  border-radius:24px 24px 0 0;padding:16px;border-top:3px solid var(--y);box-shadow:0 -10px 34px rgba(24,9,59,.28);
+  position:absolute;left:0;right:0;bottom:0;z-index:1500;background:var(--w);
+  border-radius:24px 24px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border-top:3px solid var(--y);box-shadow:0 -10px 34px rgba(24,9,59,.28);
 }
 
 #payv{overflow-y:auto}
@@ -638,7 +642,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .uc span{padding:5px 10px;border-radius:99px;background:var(--v-soft);border:1px solid var(--border);color:var(--p);font-size:11.5px;font-weight:800;cursor:pointer}
 
 /* ---------- Navigation Drawer & Modals ---------- */
-.dw{position:absolute;inset:0;z-index:55;pointer-events:none;visibility:hidden}
+.dw{position:absolute;inset:0;z-index:2500;pointer-events:none;visibility:hidden}
 .dw.open{pointer-events:auto;visibility:visible}
 .dwb{position:absolute;inset:0;background:rgba(24,9,59,.55);opacity:0;transition:.25s}
 .dw.open .dwb{opacity:1}
@@ -659,7 +663,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .dmi .bd{margin-left:auto;background:var(--y);color:var(--p-deep);font-size:11px;font-weight:900;padding:2px 8px;border-radius:99px}
 
 .mo{
-  position:absolute;inset:0;z-index:65;background:rgba(24,9,59,.58);display:none;
+  position:absolute;inset:0;z-index:2600;background:rgba(24,9,59,.58);display:none;
   align-items:flex-end;justify-content:center;padding:14px;
 }
 .mo.show{display:flex}
@@ -707,7 +711,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   color:var(--muted);margin:10px 4px 8px;
 }
 .toast{
-  position:absolute;left:16px;right:16px;bottom:84px;z-index:80;
+  position:absolute;left:16px;right:16px;bottom:84px;z-index:3000;
   background:var(--p-deep);color:var(--w);border:1.5px solid var(--y);
   border-radius:14px;padding:12px 14px;font-size:13px;font-weight:800;
   box-shadow:var(--shadow-lg);text-align:center;animation:slideUp .2s ease;
@@ -2266,7 +2270,7 @@ function otpUI(){
     '<div id="otpv">'+
       '<div class="oh">'+
         '<button type="button" class="ic-btn" id="oback">&larr;</button>'+
-        '<div style="flex:1"><b style="font-size:17px">Start Ride OTP</b><small style="opacity:.82">Ask passenger '+esc(nm)+' for their 4-digit PIN</small></div>'+
+        '<div style="flex:1;min-width:0"><b style="display:block;font-size:17px;line-height:1.25">Start Ride OTP</b><small style="display:block;opacity:.84;font-size:12px;margin-top:2px">Ask passenger '+esc(nm)+' for their 4-digit PIN</small></div>'+
         '<button type="button" class="ic-btn" id="ocall">&#128222;</button>'+
       '</div>'+
       '<div class="oc">'+
