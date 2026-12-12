@@ -129,7 +129,15 @@ app.get('/api/health', (req, res) => {
       provider: db.isPostgresConnected ? 'PostgreSQL (Cloud Database)' : 'Local Atomic JSON Store',
       connected: db.isPostgresConnected,
       error: db.lastPostgresError || null,
-      tables: ['users', 'drivers', 'rides', 'transactions'],
+      tables: ['users', 'drivers', 'driver_registrations', 'rides', 'transactions'],
+    },
+    integrations: {
+      driverKycStorage: db.isPostgresConnected ? 'PostgreSQL (driver_registrations)' : 'Local Atomic JSON Store',
+      routingMode: (process.env.GOOGLE_MAPS_SERVER_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY)
+        ? 'google_routes_api_v2'
+        : 'osrm_live_with_network_fallback',
+      smsProvider: (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase(),
+      smsLiveConfigured: Boolean(process.env.SMS_API_KEY),
     },
     socketConnectedClients: io ? io.engine.clientsCount : 0,
     timestamp: new Date().toISOString(),

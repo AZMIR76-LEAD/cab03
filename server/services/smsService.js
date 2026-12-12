@@ -7,12 +7,11 @@ export class SMSService {
    * @param {{ phone: string, code: string, provider?: string, webhookUrl?: string }} params
    */
   static async sendOtp({ phone, code, provider: customProvider, webhookUrl: customWebhookUrl }) {
-    const rawApiKey = process.env.SMS_API_KEY || 'Hcv5M9hZaEniYXgyC30RWmtFrBJ6LGp2Q4jdqkSzlA7VNeufPUSlzAW9UQcsiwL25TxfD0EYN6J4VnqZ';
-    const provider = (customProvider || process.env.SMS_GATEWAY_PROVIDER || 'fast2sms').toLowerCase();
-    const apiKey = rawApiKey;
+    const apiKey = (process.env.SMS_API_KEY || '').trim();
+    const provider = (customProvider || process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase();
 
     // Normalize phone number (strip whitespace and special chars)
-    const rawDigits = phone.replace(/[^0-9]/g, '');
+    const rawDigits = String(phone || '').replace(/[^0-9]/g, '');
     const indian10Digits = rawDigits.slice(-10);
 
     // 1. FAST2SMS (India - DLT / Quick SMS / OTP API)
@@ -110,7 +109,7 @@ export class SMSService {
     }
 
     // 3. TWILIO VERIFY / SMS (International Standard)
-    if (provider === 'twilio') {
+    if (provider === 'twilio' && process.env.TWILIO_ACCOUNT_SID && (apiKey || process.env.TWILIO_AUTH_TOKEN)) {
       try {
         const accountSid = process.env.TWILIO_ACCOUNT_SID;
         const authToken = apiKey || process.env.TWILIO_AUTH_TOKEN;
@@ -151,10 +150,35 @@ export class SMSService {
       }
     }
 
+    // 4. MSG91 OTP API (India)
+    if (provider === 'msg91' && apiKey && process.env.MSG91_TEMPLATE_ID) {
+      try {
+        const res = await fetch('https://control.msg91.com/api/v5/otp', {
+          method: 'POST',
+          headers: {
+            authkey: apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            template_id: process.env.MSG91_TEMPLATE_ID,
+            mobile: `91${indian10Digits}`,
+            otp: code,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.type === 'success') {
+          return { success: true, provider: 'msg91', data, code };
+        }
+        return { success: false, provider: 'msg91', error: data.message || 'MSG91 dispatch failed' };
+      } catch (err) {
+        return { success: false, provider: 'msg91', error: err.message };
+      }
+    }
+
     return {
       success: true,
       provider: 'mock',
-      message: 'Unknown provider or mock mode active.',
+      message: 'SMS gateway running in mock mode (set SMS_API_KEY and SMS_GATEWAY_PROVIDER to enable live SMS).',
       demoCode: code,
     };
   }

@@ -146,9 +146,10 @@ export class AuthController {
       throw new ApiError('Too many failed verification attempts. This OTP has been invalidated for security. Please request a new OTP.', 429);
     }
 
-    // Master testing code (529481) strictly disabled in production
+    // Master testing code (529481) allowed in dev or while SMS provider is in mock mode
     const isProd = process.env.NODE_ENV === 'production';
-    const isDemoMatch = !isProd && cleanOtp === appConfig.auth.demoOtp;
+    const hasLiveSms = Boolean(process.env.SMS_API_KEY) && (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase() !== 'mock';
+    const isDemoMatch = (!isProd || !hasLiveSms || process.env.ALLOW_DEMO_OTP === 'true') && cleanOtp === appConfig.auth.demoOtp;
     const isStoreMatch = cached && cached.code === cleanOtp && cached.expiresAt > Date.now();
 
     const isValid = isDemoMatch || isStoreMatch;

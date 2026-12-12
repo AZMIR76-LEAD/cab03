@@ -202,6 +202,44 @@ export const initialSeedData = {
       unread: false,
     },
   ],
+  driverRegistrations: {
+    "9876543210": {
+      status: "approved",
+      created: 1704067200000,
+      D: {
+        prof: { name: "Murugan K" },
+        city: { c: "Dindigul", vt: "Sedan", vn: "TN 57 AZ 4821", vd: "FG DRIVO fleet" },
+        photo: { p: "" }
+      }
+    },
+    "8765432109": {
+      status: "approved",
+      created: 1711929600000,
+      D: {
+        prof: { name: "Karthik R" },
+        city: { c: "Madurai", vt: "Premium", vn: "TN 58 BC 7712", vd: "Independent driver" },
+        photo: { p: "" }
+      }
+    },
+    "7896541230": {
+      status: "approved",
+      created: 1719792000000,
+      D: {
+        prof: { name: "Selvam P" },
+        city: { c: "Palani", vt: "SUV", vn: "TN 57 CD 3390", vd: "FG DRIVO fleet" },
+        photo: { p: "" }
+      }
+    },
+    "6789012345": {
+      status: "approved",
+      created: 1725148800000,
+      D: {
+        prof: { name: "Anand S" },
+        city: { c: "Kodaikanal", vt: "Mini", vn: "TN 57 EF 1208", vd: "Other vendor" },
+        photo: { p: "" }
+      }
+    }
+  },
 };
 
 class DatabaseManager {
@@ -304,6 +342,14 @@ class DatabaseManager {
           title TEXT,
           description TEXT,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS driver_registrations (
+          phone VARCHAR(32) PRIMARY KEY,
+          status VARCHAR(32) DEFAULT 'draft',
+          details JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
 
         ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
@@ -720,6 +766,27 @@ class DatabaseManager {
         }));
       }
 
+      // Load persistent driver KYC registrations (seed defaults if table is empty)
+      const kycRes = await this.pgPool.query('SELECT * FROM driver_registrations');
+      if (!this.data.driverRegistrations) {
+        this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+      }
+      if (kycRes.rows.length > 0) {
+        kycRes.rows.forEach((row) => {
+          const cleanPh = this.normalizePhone10(row.phone);
+          if (!cleanPh) return;
+          this.data.driverRegistrations[cleanPh] = {
+            status: row.status || 'draft',
+            created: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+            D: row.details || {},
+          };
+        });
+      } else {
+        for (const [ph, rec] of Object.entries(this.data.driverRegistrations)) {
+          await this.syncDriverRegistrationToPostgres(ph, rec);
+        }
+      }
+
       console.log('\x1b[32m[PostgreSQL Engine]\x1b[0m State synchronized from cloud database.');
     } catch (err) {
       console.warn('\x1b[33m[PostgreSQL Engine]\x1b[0m Sync warning:', err.message);
@@ -929,11 +996,161 @@ class DatabaseManager {
       if (this.data.activeRide && this.data.activeRide.id) {
         this.data.activeRides[this.data.activeRide.id] = this.data.activeRide;
       }
+      if (!this.data.driverRegistrations) {
+        this.data.driverRegistrations = JSON.parse(JSON.stringify(initialSeedData.driverRegistrations));
+      } else {
+        for (const [k, v] of Object.entries(initialSeedData.driverRegistrations)) {
+          if (!this.data.driverRegistrations[k]) {
+            this.data.driverRegistrations[k] = v;
+          }
+        }
+      }
     } catch (err) {
       console.warn('[DB Engine] Using fallback in-memory store:', err.message);
       this.data = { ...initialSeedData };
       if (!this.data.activeRides) this.data.activeRides = {};
       if (!this.data.users) this.data.users = {};
+      if (!this.data.driverRegistrations) this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+    }
+  }
+
+  normalizePhone10(phone) {
+    return String(phone || '').replace(/\D/g, '').slice(-10);
+  }
+
+  async syncDriverRegistrationToPostgres(phone, record) {
+    if (!this.pgPool || !this.isPostgresConnected || !phone || !record) return;
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return;
+    try {
+      await this.pgPool.query(
+        `INSERT INTO driver_registrations (phone, status, details, created_at, updated_at)
+         VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), CURRENT_TIMESTAMP)
+         ON CONFLICT (phone) DO UPDATE SET
+           status = EXCLUDED.status,
+           details = EXCLUDED.details,
+           updated_at = CURRENT_TIMESTAMP`,
+        [cleanPhone, record.status || 'draft', JSON.stringify(record.D || {}), record.created || Date.now()]
+      );
+    } catch (err) {
+      console.warn('[PostgreSQL Engine] Driver KYC sync warning:', err.message);
+    }
+  }
+
+  async syncDriverProfileToPostgres(phone, record) {
+    if (!this.pgPool || !this.isPostgresConnected || !phone || !record?.D) return;
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return;
+    const driverId = `DRV-${cleanPhone.slice(-4)}`;
+    const prof = record.D.prof || {};
+    const city = record.D.city || {};
+    const name = prof.name || `Driver ${cleanPhone.slice(-4)}`;
+    const category = String(city.vt || 'sedan').toLowerCase();
+    const licensePlate = city.vn || `TN 57 FG ${cleanPhone.slice(-4)}`;
+    const model = city.model || city.vt || 'Sedan';
+    try {
+      await this.pgPool.query(
+        `INSERT INTO drivers (id, name, phone, vehicle_model, license_plate, vehicle_category, status, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'available', CURRENT_TIMESTAMP)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name,
+           phone = EXCLUDED.phone,
+           vehicle_model = EXCLUDED.vehicle_model,
+           license_plate = EXCLUDED.license_plate,
+           vehicle_category = EXCLUDED.vehicle_category,
+           updated_at = CURRENT_TIMESTAMP`,
+        [driverId, name, `+91 ${cleanPhone}`, model, licensePlate, category]
+      );
+    } catch (err) {
+      console.warn('[PostgreSQL Engine] Driver table sync warning:', err.message);
+    }
+  }
+
+  async getDriverRegistration(phone) {
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return null;
+    if (!this.data.driverRegistrations) {
+      this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+    }
+    if (this.data.driverRegistrations[cleanPhone]) {
+      return this.data.driverRegistrations[cleanPhone];
+    }
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        const res = await this.pgPool.query(
+          'SELECT * FROM driver_registrations WHERE phone = $1 LIMIT 1',
+          [cleanPhone]
+        );
+        if (res.rows.length > 0) {
+          const row = res.rows[0];
+          const rec = {
+            status: row.status || 'draft',
+            created: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+            D: row.details || {},
+          };
+          this.data.driverRegistrations[cleanPhone] = rec;
+          return rec;
+        }
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] getDriverRegistration error:', err.message);
+      }
+    }
+    return null;
+  }
+
+  async saveDriverSection(phone, sectionId, sectionData) {
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone || !sectionId) return null;
+    if (!this.data.driverRegistrations) {
+      this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+    }
+    let driver = this.data.driverRegistrations[cleanPhone];
+    if (!driver) {
+      driver = { status: 'draft', created: Date.now(), D: {} };
+      this.data.driverRegistrations[cleanPhone] = driver;
+    }
+    if (!driver.D) driver.D = {};
+    driver.D[sectionId] = sectionData;
+    this.save();
+    await this.syncDriverRegistrationToPostgres(cleanPhone, driver);
+    if (sectionId === 'prof' || sectionId === 'city') {
+      await this.syncDriverProfileToPostgres(cleanPhone, driver);
+    }
+    return driver;
+  }
+
+  async submitDriverRegistration(phone) {
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return null;
+    if (!this.data.driverRegistrations) {
+      this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+    }
+    let driver = this.data.driverRegistrations[cleanPhone];
+    if (!driver) {
+      driver = { status: 'submitted', created: Date.now(), D: {} };
+      this.data.driverRegistrations[cleanPhone] = driver;
+    } else {
+      driver.status = 'approved';
+    }
+    this.save();
+    await this.syncDriverRegistrationToPostgres(cleanPhone, driver);
+    await this.syncDriverProfileToPostgres(cleanPhone, driver);
+    return driver;
+  }
+
+  async resetDriverRegistration(phone) {
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return;
+    if (this.data.driverRegistrations) {
+      delete this.data.driverRegistrations[cleanPhone];
+    }
+    this.save();
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query('DELETE FROM driver_registrations WHERE phone = $1', [cleanPhone]);
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] resetDriverRegistration error:', err.message);
+      }
     }
   }
 

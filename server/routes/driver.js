@@ -5,48 +5,10 @@ import { db } from '../db.js';
 import { CITY_INFO, RIDE_STATUSES } from '../config/constants.js';
 import { emitRideEvent, emitDriverTelemetry } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
+import { SMSService } from '../services/smsService.js';
 
 const router = Router();
-
-// In-memory driver registration directory
-const driverStore = new Map([
-  ['9876543210', {
-    status: 'approved',
-    created: Date.now() - 365 * 86400000,
-    D: {
-      prof: { name: 'Murugan K' },
-      city: { c: 'Dindigul', vt: 'Sedan', vn: 'TN 57 AZ 4821', vd: 'FG DRIVO fleet' },
-      photo: { p: '' },
-    },
-  }],
-  ['8765432109', {
-    status: 'approved',
-    created: Date.now() - 200 * 86400000,
-    D: {
-      prof: { name: 'Karthik R' },
-      city: { c: 'Madurai', vt: 'Premium', vn: 'TN 58 BC 7712', vd: 'Independent driver' },
-      photo: { p: '' },
-    },
-  }],
-  ['7896541230', {
-    status: 'approved',
-    created: Date.now() - 100 * 86400000,
-    D: {
-      prof: { name: 'Selvam P' },
-      city: { c: 'Palani', vt: 'SUV', vn: 'TN 57 CD 3390', vd: 'FG DRIVO fleet' },
-      photo: { p: '' },
-    },
-  }],
-  ['6789012345', {
-    status: 'approved',
-    created: Date.now() - 50 * 86400000,
-    D: {
-      prof: { name: 'Anand S' },
-      city: { c: 'Kodaikanal', vt: 'Mini', vn: 'TN 57 EF 1208', vd: 'Other vendor' },
-      photo: { p: '' },
-    },
-  }],
-]);
+const driverOtpStore = new Map();
 
 // In-memory driver runtime state
 let driverOnlineState = {
@@ -89,42 +51,62 @@ router.get('/config', (req, res) => {
   res.json(config);
 });
 
-// 2. Authentication: Send OTP (Hardened - No plaintext OTP leaked in response)
-router.post('/auth/send-otp', (req, res) => {
+// 2. Authentication: Send OTP (Dispatches via configured SMS Gateway or mock mode)
+router.post('/auth/send-otp', async (req, res) => {
   const { phone } = req.body;
-  if (!phone) {
-    return res.status(400).json({ error: 'Mobile number is required' });
+  const cleanDigits = (phone || '').replace(/\D/g, '').slice(-10);
+  if (!cleanDigits || cleanDigits.length < 10) {
+    return res.status(400).json({ error: 'Valid 10-digit mobile number is required' });
+  }
+
+  const code = String(crypto.randomInt(1000, 9999));
+  driverOtpStore.set(cleanDigits, {
+    code,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+    attempts: 0,
+  });
+
+  const dispatchResult = await SMSService.sendOtp({ phone: cleanDigits, code });
+  if (dispatchResult.code && dispatchResult.code !== code) {
+    driverOtpStore.get(cleanDigits).code = String(dispatchResult.code);
   }
 
   // Security: do not leak OTP in HTTP response
   return res.json({
     success: true,
+    provider: dispatchResult.provider || 'mock',
     message: 'OTP dispatched successfully via SMS gateway.',
   });
 });
 
 // 3. Authentication: Verify OTP
-router.post('/auth/verify-otp', (req, res) => {
+router.post('/auth/verify-otp', async (req, res) => {
   const { phone, code } = req.body;
+  const cleanDigits = (phone || '').replace(/\D/g, '').slice(-10);
+  const cleanCode = String(code || '').trim();
   const isProd = process.env.NODE_ENV === 'production';
-  const isDemoCode = !isProd && code === '529481';
-  const isValidFormat = typeof code === 'string' && code.length === 6 && /^\d+$/.test(code);
+  const hasLiveSms = Boolean(process.env.SMS_API_KEY) && (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase() !== 'mock';
+  const allowDemoOrMock = !isProd || !hasLiveSms || process.env.ALLOW_DEMO_OTP === 'true';
 
-  if (isDemoCode || isValidFormat) {
-    const cleanDigits = (phone || '').replace(/\D/g, '').slice(-10);
-    const existing = driverStore.get(cleanDigits);
+  const cached = driverOtpStore.get(cleanDigits);
+  const matchesCached = cached && cached.expiresAt > Date.now() && cached.code === cleanCode;
+  const isDemoOrMockValid = allowDemoOrMock && (cleanCode === '529481' || (cleanCode.length >= 4 && cleanCode.length <= 6 && /^\d+$/.test(cleanCode)));
+
+  if (matchesCached || isDemoOrMockValid) {
+    if (matchesCached) driverOtpStore.delete(cleanDigits);
+    const existing = await db.getDriverRegistration(cleanDigits);
 
     const driverProfile = {
       id: `DRV-${cleanDigits.slice(-4) || '8821'}`,
-      name: existing?.D?.prof?.name || 'Arjun Verma',
+      name: existing?.D?.prof?.name || 'Driver Partner',
       phone: phone || '+91 98112 34567',
       rating: 4.92,
       tripsCount: 2420,
       avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
       vehicle: {
-        model: existing?.D?.city?.vt || 'Honda City • Midnight Black',
+        model: existing?.D?.city?.vt || 'Sedan',
         category: (existing?.D?.city?.vt || 'sedan').toLowerCase(),
-        licensePlate: existing?.D?.city?.vn || 'TN 57 CE 4819',
+        licensePlate: existing?.D?.city?.vn || 'TN 57 AZ 4821',
         color: 'Midnight Black',
       },
       status: existing?.status || 'approved',
@@ -159,44 +141,32 @@ router.post('/availability', (req, res) => {
   });
 });
 
-// 5. Driver Registration Directory API
-router.get('/:phone', (req, res) => {
-  const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
-  const driver = driverStore.get(cleanPhone) || null;
-  res.json({ success: true, driver });
+// 5. Driver Registration Directory API (PostgreSQL + Atomic JSON backed)
+router.get('/:phone', async (req, res) => {
+  const driver = await db.getDriverRegistration(req.params.phone);
+  res.json({ success: true, driver: driver || null });
 });
 
-router.post('/:phone/section', (req, res) => {
-  const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
+router.post('/:phone/section', async (req, res) => {
   const { id, data } = req.body;
-  let driver = driverStore.get(cleanPhone);
-  if (!driver) {
-    driver = { status: 'draft', created: Date.now(), D: {} };
-    driverStore.set(cleanPhone, driver);
+  if (!id) {
+    return res.status(400).json({ success: false, error: 'Section id is required' });
   }
-  driver.D[id] = data;
+  const driver = await db.saveDriverSection(req.params.phone, id, data);
   res.json({ success: true, driver });
 });
 
-router.post('/:phone/submit', (req, res) => {
-  const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
-  let driver = driverStore.get(cleanPhone);
-  if (!driver) {
-    driver = { status: 'submitted', created: Date.now(), D: {} };
-    driverStore.set(cleanPhone, driver);
-  } else {
-    driver.status = 'approved';
-  }
-  res.json({ success: true, status: driver.status, driver });
+router.post('/:phone/submit', async (req, res) => {
+  const driver = await db.submitDriverRegistration(req.params.phone);
+  res.json({ success: true, status: driver?.status || 'submitted', driver });
 });
 
-router.post('/:phone/reset', (req, res) => {
-  const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
-  driverStore.delete(cleanPhone);
+router.post('/:phone/reset', async (req, res) => {
+  await db.resetDriverRegistration(req.params.phone);
   res.json({ success: true, message: 'Driver registration cleared' });
 });
 
-router.post('/:phone/location', (req, res) => {
+router.post('/:phone/location', async (req, res) => {
   const { lat, lng, online, name, vt, vn } = req.body;
   if (lat && lng) {
     driverOnlineState.coords = { lat, lng };
@@ -209,7 +179,7 @@ router.post('/:phone/location', (req, res) => {
     const dIdx = drivers.findIndex(
       (d) => (cleanPh && (d.phone || '').replace(/\D/g, '').includes(cleanPh)) || d.id === driverId
     );
-    const existing = cleanPh ? driverStore.get(cleanPh) : null;
+    const existing = cleanPh ? await db.getDriverRegistration(cleanPh) : null;
     const rawVt = vt || existing?.D?.city?.vt || '';
     const normVt = String(rawVt).toLowerCase() === 'all' ? 'all' : rawVt;
 
@@ -247,10 +217,10 @@ router.post('/:phone/location', (req, res) => {
   res.json({ success: true, isOnline: driverOnlineState.isOnline });
 });
 
-router.get('/:phone/ride', (req, res) => {
+router.get('/:phone/ride', async (req, res) => {
   const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
   const driverId = req.query.driverId || (cleanPhone ? `DRV-${cleanPhone.slice(-4)}` : '');
-  const existing = driverStore.get(cleanPhone);
+  const existing = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
   const dbDrivers = db.get('drivers') || [];
   const dbDriver = dbDrivers.find(
     (d) => (cleanPhone && (d.phone || '').replace(/\D/g, '').includes(cleanPhone)) || (driverId && d.id === driverId)

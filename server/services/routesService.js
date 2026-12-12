@@ -88,12 +88,69 @@ export class RoutesService {
           return liveRoute;
         }
       } catch (err) {
-        console.warn('[RoutesService] Live Google Routes API call failed, using high-precision road network fallback:', err.message);
+        console.warn('[RoutesService] Live Google Routes API call failed, trying OSRM fallback:', err.message);
       }
     }
 
-    // High-precision authentic road network model for Dindigul
+    // Tier 2: Live OpenStreetMap/OSRM real-road routing (exact road geometry & street turns without API billing)
+    try {
+      const osrmRoute = await this.fetchOsrmRoute({ lat: oLat, lng: oLng }, { lat: dLat, lng: dLng });
+      if (osrmRoute && osrmRoute.coordinates && osrmRoute.coordinates.length > 1) {
+        return osrmRoute;
+      }
+    } catch (err) {
+      console.warn('[RoutesService] OSRM live fallback unavailable, using Dindigul road network model:', err.message);
+    }
+
+    // Tier 3: Offline high-precision road network model for Dindigul
     return this.generateRoadNetworkRoute({ lat: oLat, lng: oLng }, { lat: dLat, lng: dLng });
+  }
+
+  /**
+   * Tier 2: Live OpenStreetMap OSRM real-road directions
+   */
+  static async fetchOsrmRoute(origin, destination) {
+    const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=polyline&steps=true`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+    if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
+    const data = await res.json();
+    const route = data?.routes?.[0];
+    if (!route || !route.geometry) throw new Error('No OSRM geometry returned');
+
+    const coordinates = decodePolyline(route.geometry);
+    const distanceKm = parseFloat(((route.distance || 0) / 1000).toFixed(2));
+    const durationMin = Math.max(1, Math.round((route.duration || 0) / 60));
+
+    const steps = [];
+    (route.legs || []).forEach((leg) => {
+      (leg.steps || []).forEach((st) => {
+        const road = st.name ? ` onto ${st.name}` : '';
+        const action = st.maneuver?.type === 'arrive'
+          ? 'Arrive at destination'
+          : st.maneuver?.type === 'depart'
+            ? `Head ${st.maneuver?.modifier || 'straight'}${road}`
+            : `Turn ${st.maneuver?.modifier || 'ahead'}${road}`;
+        steps.push({
+          instruction: action,
+          maneuver: String(st.maneuver?.type || 'CONTINUE').toUpperCase(),
+          distanceKm: parseFloat(((st.distance || 0) / 1000).toFixed(2)),
+          durationMin: Math.max(1, Math.round((st.duration || 0) / 60)),
+          startLocation: st.maneuver?.location ? { lat: st.maneuver.location[1], lng: st.maneuver.location[0] } : null,
+        });
+      });
+    });
+
+    const trafficSegments = this.buildTrafficSegments(coordinates, []);
+    return {
+      provider: 'osrm_live_road_engine',
+      summary: route.legs?.[0]?.summary || 'Fastest driving route',
+      distanceKm,
+      durationMin,
+      encodedPolyline: route.geometry,
+      coordinates,
+      trafficSegments,
+      steps: steps.length ? steps : this.generateStepsForCoordinates(coordinates),
+    };
   }
 
   /**
