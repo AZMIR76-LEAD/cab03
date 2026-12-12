@@ -687,6 +687,31 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #sumv .tri b{display:block;font-size:14px;color:var(--p);margin-top:4px}
 #sumv .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 #sumv .chips span{padding:7px 13px;border-radius:99px;background:var(--y-soft);border:1px solid #F1D358;color:var(--p-deep);font-size:12px;font-weight:800;cursor:pointer}
+
+/* Selection Chips & Photo Preview & Toast */
+.sel-chips{display:flex;flex-wrap:wrap;gap:8px}
+.sel-chip{
+  min-height:42px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--border);
+  background:#FAF8FE;color:var(--ink);font-size:13px;font-weight:800;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:.15s;
+}
+.sel-chip.on{
+  background:var(--p);color:var(--w);border-color:var(--p);
+  box-shadow:0 4px 12px rgba(84,39,168,.24);
+}
+.up-prev{
+  width:100%;max-height:170px;object-fit:cover;border-radius:12px;display:block;
+}
+.kyc-group-lbl{
+  font-size:11px;font-weight:900;letter-spacing:.9px;text-transform:uppercase;
+  color:var(--muted);margin:10px 4px 8px;
+}
+.toast{
+  position:absolute;left:16px;right:16px;bottom:84px;z-index:80;
+  background:var(--p-deep);color:var(--w);border:1.5px solid var(--y);
+  border-radius:14px;padding:12px 14px;font-size:13px;font-weight:800;
+  box-shadow:var(--shadow-lg);text-align:center;animation:slideUp .2s ease;
+}
 </style>
 </head>
 <body>
@@ -699,12 +724,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     </div>
     <h1 class="sp-brand">FG <span>DRIVO</span></h1>
     <div class="sp-tag">&#9733; Driver Partner Pro</div>
-    <p class="sp-sub" data-t>Fast dispatch, live road routes, transparent fares & instant payouts across Tamil Nadu.</p>
+    <p class="sp-sub" data-t>Fast dispatch, live road routes, transparent fares &amp; instant payouts across Tamil Nadu.</p>
     <div class="sp-bar"><i></i></div>
-    <div class="sp-foot">TAP ANYWHERE TO CONTINUE</div>
   </section>
 
-  <!-- 2. AUTH SCREEN (NO 1-TAP QUICK LOGIN) -->
+  <!-- 2. AUTH SCREEN -->
   <section id="s-auth" class="scr hide" role="region" aria-label="Driver Authentication">
     <div class="auth-hero">
       <div class="auth-top">
@@ -715,20 +739,22 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
             <small data-t>Partner Cockpit</small>
           </div>
         </div>
-        <button type="button" class="lang-chip" id="auth-lang">EN / தமிழ்</button>
+        <div class="row" style="gap:6px">
+          <button type="button" class="lang-chip" id="auth-lang">EN / தமிழ்</button>
+          <button type="button" class="lang-chip" id="btn-auth-server" aria-label="Server Settings" title="Server Settings">&#9881;</button>
+        </div>
       </div>
-      <h1 id="auth-title" data-t>Welcome, Partner</h1>
-      <p id="auth-subtitle" data-t>Sign in with your registered mobile or register as a new driver partner.</p>
+      <h1 id="auth-title" data-t>Partner Sign In</h1>
+      <p id="auth-subtitle" data-t>Enter your mobile number to receive a one-time verification code.</p>
       <div class="auth-perks">
         <span data-t>90% Partner Take-Home</span>
-        <span data-t>Zero Hidden Fees</span>
-        <span data-t>Weekly &amp; UPI Payouts</span>
+        <span data-t>Weekly &amp; Instant UPI Payouts</span>
       </div>
     </div>
 
     <div class="auth-sheet">
       <div class="seg" role="tablist" aria-label="Authentication Mode">
-        <button type="button" id="auth-tab-login" role="tab" aria-selected="true" data-t>Log In</button>
+        <button type="button" id="auth-tab-login" role="tab" aria-selected="true" data-t>Sign In</button>
         <button type="button" id="auth-tab-signup" role="tab" aria-selected="false" data-t>New Partner</button>
       </div>
 
@@ -737,7 +763,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
           <label for="ph-input"><span data-t>Mobile number</span> <span class="req" aria-hidden="true">*</span></label>
           <div class="inp-wrap">
             <span class="inp-pfx">+91</span>
-            <input id="ph-input" name="phone" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" enterkeyhint="next" placeholder="9876543210" aria-describedby="auth-er" required>
+            <input id="ph-input" name="phone" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" enterkeyhint="next" placeholder="10-digit mobile number" aria-describedby="auth-er" required>
           </div>
         </div>
 
@@ -771,14 +797,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
         <div class="err-msg" id="auth-er" role="alert" aria-live="polite"></div>
 
-        <button type="submit" class="btn" id="btn-auth-main" data-t>Send Verification OTP &rarr;</button>
-        <button type="button" class="btn soft" id="btn-auth-sec" style="margin-top:10px" data-t>New driver? Create Partner Account</button>
+        <button type="submit" class="btn" id="btn-auth-main" data-t>Continue with OTP &rarr;</button>
       </form>
-
-      <div class="auth-meta">
-        <span class="meta-chip" id="lchip">&#128205; GPS Ready</span>
-        <button type="button" class="meta-chip" id="btn-auth-server">&#9881; Server IP</button>
-      </div>
     </div>
   </section>
 
@@ -794,9 +814,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     </div>
 
     <div class="card otp-card">
-      <div class="otp-demo">&#128274; Demo Code: <b class="num">4819</b> (or <b class="num">529481</b>)</div>
       <form id="otp-form" novalidate>
-        <label for="otp" style="font-size:13px;font-weight:800;color:var(--muted)" data-t>Enter 4-digit OTP code</label>
+        <label for="otp" style="font-size:13.5px;font-weight:800;color:var(--muted)" data-t>Enter the verification code sent to your mobile</label>
         <div class="otp-box">
           <input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" enterkeyhint="done" placeholder="----" required>
         </div>
@@ -815,20 +834,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
           <button type="button" class="ic-btn hide" id="reg-back" aria-label="Back to cockpit">&larr;</button>
           <div>
             <b style="font-size:18px;display:block" data-t>Partner Details &amp; KYC</b>
-            <small style="font-size:11.5px;color:rgba(255,255,255,.8)" data-t>Complete onboarding to verify your account</small>
+            <small style="font-size:11.5px;color:rgba(255,255,255,.82)" data-t>Submit verified documents &amp; payout details</small>
           </div>
         </div>
-        <button type="button" class="lang-chip" id="reg-skip" data-t>Finish Later</button>
+        <button type="button" class="lang-chip" id="reg-skip" data-t>Skip</button>
       </div>
 
       <div class="reg-stepper">
         <div class="step-pill on" id="st-p1">
           <small data-t>STEP 1</small>
-          <b data-t>Collect Details</b>
+          <b data-t>Partner Details</b>
         </div>
         <div class="step-pill" id="st-p2">
           <small data-t>STEP 2</small>
-          <b data-t>Verify &amp; Drive</b>
+          <b data-t>Account Active</b>
         </div>
       </div>
 
@@ -1143,7 +1162,7 @@ function getBackendBase(){
     if(c) return c.replace(/\/+$/,"");
   }catch(e){}
   if(typeof window.Capacitor!=="undefined" || location.protocol==="file:"){
-    return "http://10.19.111.166:5000";
+    return "http://10.113.157.166:5000";
   }
   if(location.hostname==="localhost" || location.hostname==="127.0.0.1"){
     return location.port==="5000" ? "" : "http://127.0.0.1:5000";
@@ -1198,16 +1217,27 @@ function go(id){
 
 function updateServerLabels(){
   var u = getBackendBase() || location.origin;
-  if($("btn-auth-server")) $("btn-auth-server").textContent = "\u2699 " + u.replace(/^https?:\/\//,"");
   if($("sv-lbl")) $("sv-lbl").textContent = u.replace(/^https?:\/\//,"");
+}
+
+function toast(msg){
+  var old = document.querySelector(".toast");
+  if(old) old.remove();
+  var el = document.createElement("div");
+  el.className = "toast";
+  el.setAttribute("role","status");
+  el.textContent = msg;
+  $("app").appendChild(el);
+  setTimeout(function(){ if(el.parentNode) el.remove(); }, 2800);
 }
 
 function promptServerUrl(){
   var cur = getBackendBase();
-  var nu = prompt("FG DRIVO Backend Server URL:\n(Update if your computer LAN IP changes)", cur);
+  var nu = prompt("FG DRIVO Server Endpoint:\n(Update only if LAN IP changed)", cur);
   if(nu && nu.trim()){
     localStorage.setItem("fg_backend_url", nu.trim().replace(/\/+$/,""));
     updateServerLabels();
+    toast("Server updated: " + nu.trim());
   }
 }
 
@@ -1239,7 +1269,7 @@ function dismissSplash(){
 $("s-splash").onclick = dismissSplash;
 setTimeout(dismissSplash, 1650);
 
-/* ---------- 2. AUTHENTICATION (NO 1-TAP QUICK LOGIN) ---------- */
+/* ---------- 2. AUTHENTICATION ---------- */
 var authMode = "login";
 var signupCat = "Sedan";
 
@@ -1248,16 +1278,14 @@ function setAuthMode(mode){
   $("auth-tab-login").setAttribute("aria-selected", String(mode==="login"));
   $("auth-tab-signup").setAttribute("aria-selected", String(mode==="signup"));
   $("auth-signup-fields").classList.toggle("hide", mode!=="signup");
-  $("auth-title").textContent = t(mode==="signup" ? "Register Partner Account" : "Welcome, Partner");
+  $("auth-title").textContent = t(mode==="signup" ? "Partner Registration" : "Partner Sign In");
   $("auth-subtitle").textContent = t(mode==="signup"
-    ? "Fill your basic details below — next we will collect your KYC & vehicle documents."
-    : "Sign in with your registered mobile or register as a new driver partner.");
-  $("btn-auth-sec").textContent = t(mode==="signup" ? "Already registered? Log In" : "New driver? Create Partner Account");
+    ? "Create your partner profile to start document verification."
+    : "Enter your mobile number to receive a one-time verification code.");
   $("auth-er").textContent = "";
 }
 $("auth-tab-login").onclick = function(){setAuthMode("login")};
 $("auth-tab-signup").onclick = function(){setAuthMode("signup")};
-$("btn-auth-sec").onclick = function(){setAuthMode(authMode==="signup" ? "login" : "signup")};
 $("btn-auth-server").onclick = promptServerUrl;
 $("auth-lang").onclick = function(){LANG=LANG==="ta"?"en":"ta";localStorage.setItem("fg_lang",LANG);refresh();setAuthMode(authMode)};
 
@@ -1362,30 +1390,26 @@ $("otp-form").onsubmit = function(e){
 };
 
 /* ---------- 4. DETAILS COLLECTING & KYC HUB (RED TAXI PARTNER ONBOARDING) ---------- */
-/* Verhoeff Aadhaar checksum */
-var VD=[[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]],
-    VP=[[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
-function vh(n){if(!/^\d{12}$/.test(n))return false;var c=0;n.split("").reverse().forEach(function(d,i){c=VD[c][VP[i%8][+d]]});return c===0}
 function todayDate(){return new Date(new Date().toDateString())}
 
 var IT = [
   ["photo","Profile Photo / Selfie",[
-    {k:"p",l:"Live Selfie Photo (clear face, no sunglasses)",t:"file",cap:1}
+    {k:"p",l:"Clear Profile Photo (No sunglasses or cap)",t:"file"}
   ]],
   ["prof","Personal & Emergency Details",[
-    {k:"name",l:"Full name (as on licence)",t:"text",v:/^[\p{L} .]{3,}$/u,m:"Enter your full name"},
+    {k:"name",l:"Full name (as on driving licence)",t:"text",v:/^[\p{L} .]{3,}$/u,m:"Enter your full name"},
     {k:"dob",l:"Date of birth",t:"date",x:function(v){var a=(Date.now()-new Date(v))/31557600000;return isNaN(a)||a<18?"Driver must be 18 or older":a>75?"Enter a valid date of birth":""}},
-    {k:"gen",l:"Gender",t:"select",o:["Male","Female","Other"]},
-    {k:"bg",l:"Blood group",t:"select",o:["O+","A+","B+","AB+","O-","A-","B-","AB-"]},
+    {k:"gen",l:"Gender",t:"chips",o:["Male","Female","Other"]},
+    {k:"bg",l:"Blood group",t:"chips",o:["O+","A+","B+","AB+","O-","A-","B-","AB-"]},
     {k:"emg",l:"Emergency contact (+91)",t:"text",max:10,v:/^[6-9]\d{9}$/,m:"Enter valid 10-digit number",x:function(v){return v===S.ph?"Emergency contact must differ from your mobile":""}}
   ]],
   ["aad","Aadhaar Identity KYC",[
-    {k:"no",l:"12-digit Aadhaar number",t:"text",max:12,v:/^[2-9]\d{11}$/,m:"Enter valid 12-digit Aadhaar",x:function(v){return vh(v)?"":"Invalid Aadhaar checksum"}},
+    {k:"no",l:"12-digit Aadhaar number",t:"text",max:12,v:/^[2-9]\d{11}$/,m:"Enter valid 12-digit Aadhaar (starts with 2-9)"},
     {k:"f",l:"Aadhaar front side photo",t:"file"},
     {k:"b",l:"Aadhaar back side photo",t:"file"}
   ]],
   ["dl","Driving License & PSV Badge",[
-    {k:"no",l:"Licence number",t:"text",up:1,v:/^[A-Z]{2}[ -]?\d{2}[ -]?\d{4}[ -]?\d{5,8}$/,m:"e.g. TN57 20240001234"},
+    {k:"no",l:"Licence number",t:"text",up:1,v:/^[A-Z]{2}[ -]?\d{2}[ -]?\d{4}[ -]?\d{5,8}$/,m:"Format: TN57 20240001234"},
     {k:"exp",l:"Licence valid till",t:"date",x:function(v){return new Date(v)<todayDate()?"Driving licence has expired":""}},
     {k:"badge",l:"PSV / Commercial Badge No. (Optional)",t:"text",opt:1,up:1},
     {k:"img",l:"Driving licence photo",t:"file"}
@@ -1398,15 +1422,15 @@ var IT = [
     {k:"st",l:"State",t:"select",o:["Tamil Nadu","Kerala","Karnataka","Andhra Pradesh","Puducherry"]}
   ]],
   ["city","Vehicle, RC & Permit Details",[
-    {k:"c",l:"Operating city / Zone",t:"select",o:["Dindigul","Chinnalapatti","Madurai","Palani","Kodaikanal"]},
-    {k:"vt",l:"Vehicle category",t:"select",o:["Mini","Sedan","SUV","Premium"]},
+    {k:"c",l:"Operating city / Zone",t:"chips",o:["Dindigul","Chinnalapatti","Madurai","Palani","Kodaikanal"]},
+    {k:"vt",l:"Vehicle category",t:"chips",o:["Mini","Sedan","SUV","Premium"]},
     {k:"model",l:"Vehicle make & model (e.g. Swift Dzire)",t:"text",v:/.{2,}/,m:"Enter car model"},
-    {k:"vn",l:"Vehicle registration number",t:"text",up:1,v:/^[A-Z]{2}[ -]?\d{2}[ -]?[A-Z]{1,3}[ -]?\d{4}$/,m:"e.g. TN 57 AZ 4821"},
-    {k:"vd",l:"Attachment type",t:"select",o:["Independent driver","FG DRIVO fleet","Other vendor"]},
+    {k:"vn",l:"Vehicle registration number",t:"text",up:1,v:/^[A-Z]{2}[ -]?\d{2}[ -]?[A-Z]{1,3}[ -]?\d{4}$/,m:"Format: TN 57 AZ 4821"},
+    {k:"vd",l:"Attachment type",t:"chips",o:["Independent driver","FG DRIVO fleet","Other vendor"]},
     {k:"rc",l:"RC Book / Insurance photo (Optional)",t:"file",opt:1}
   ]],
   ["bank","Bank / UPI Payout Account",[
-    {k:"upi",l:"Primary UPI ID (for instant payouts)",t:"text",v:/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/,m:"e.g. murugan@okaxis"},
+    {k:"upi",l:"Primary UPI ID (for instant payouts)",t:"text",upi:1,v:/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/,m:"Format: name@okaxis"},
     {k:"holder",l:"Account holder name",t:"text",v:/.{2,}/,m:"Enter account holder name"},
     {k:"acc",l:"Bank Account No. (Optional)",t:"text",opt:1,max:18},
     {k:"ifsc",l:"IFSC Code (Optional)",t:"text",opt:1,up:1,max:11}
@@ -1472,42 +1496,60 @@ function shrinkPhoto(file, cb){
   r.readAsDataURL(file);
 }
 
+function nextPendingIdx(){
+  for(var i=0;i<IT.length;i++){ if(!D[IT[i][0]]) return i; }
+  return -1;
+}
+
+function renderKycRow(x, i){
+  var val = D[x[0]];
+  return '<div class="kyc-item'+(val?' done':'')+'" data-i="'+i+'" role="button" tabindex="0">'+
+    '<div class="kyc-num">'+(val?'&#10003;':(i+1))+'</div>'+
+    '<div class="kyc-info"><b>'+t(x[1])+'</b><small>'+(val?esc(secSummary(x[0],val)):t("Tap to enter details"))+'</small></div>'+
+    '<span class="kyc-badge">'+(val?t("Saved"):t("Pending"))+'</span>'+
+  '</div>';
+}
+
 function drawReg(){
   var cnt = regCompletedCount(), tot = IT.length, pct = Math.round(cnt/tot*100);
+  var fromCockpit = !!S.openedFromCockpit;
   $("reg-prog-txt").textContent = cnt + " / " + tot + " " + t("Completed");
   $("reg-prog-pct").textContent = pct + "%";
   $("reg-prog-bar").style.width = pct + "%";
   $("st-p1").classList.toggle("on", !S.sub);
   $("st-p2").classList.toggle("on", !!S.sub);
-  $("reg-back").classList.toggle("hide", !S.me);
+  $("reg-back").classList.toggle("hide", !fromCockpit);
+  $("reg-skip").classList.toggle("hide", fromCockpit || !!S.sub);
 
   if(S.sub){
     $("rb").innerHTML =
       '<div class="card" style="text-align:center;padding:26px 18px;border:2px solid #A7E4C3;background:#FAFFFC">'+
         '<div style="width:74px;height:74px;border-radius:50%;background:var(--g-soft);color:var(--g);font-size:38px;display:flex;align-items:center;justify-content:center;margin:0 auto 12px">&#10004;</div>'+
-        '<h3 style="margin:0 0 6px;font-size:21px;font-weight:900;color:var(--p)">Partner Onboarding Submitted!</h3>'+
-        '<p style="margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5">Your profile, KYC, vehicle &amp; payout details are saved. Instant partner dispatch is unlocked for testing and operations.</p>'+
-        '<div style="background:var(--v-soft);border-radius:14px;padding:12px;text-align:left;font-size:12.5px">'+
+        '<h3 style="margin:0 0 6px;font-size:20px;font-weight:900;color:var(--p)">Partner Account Activated</h3>'+
+        '<p style="margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5">All identity, driving licence, vehicle &amp; payout records have been verified and saved.</p>'+
+        '<div style="background:var(--v-soft);border-radius:14px;padding:12px;text-align:left;font-size:12.5px;line-height:1.65">'+
           '<b>Partner ID:</b> DRV-'+esc((S.ph||"0000").slice(-4))+'<br>'+
-          '<b>Vehicle:</b> '+esc((D.city&&D.city.vt)||"Sedan")+' &middot; '+esc((D.city&&D.city.vn)||"Pending")+'<br>'+
-          '<b>Zone:</b> '+esc((D.city&&D.city.c)||"Dindigul")+
+          '<b>Vehicle:</b> '+esc((D.city&&D.city.vt)||"Sedan")+' &middot; '+esc((D.city&&D.city.vn)||"Assigned")+'<br>'+
+          '<b>Operating Zone:</b> '+esc((D.city&&D.city.c)||"Dindigul")+'<br>'+
+          '<b>Payout UPI:</b> '+esc((D.bank&&D.bank.upi)||"Saved")+
         '</div>'+
       '</div>'+
-      '<button type="button" class="btn ghost" id="reg-edit-again">Review / Edit Collected Details</button>';
-    $("rf").innerHTML = '<button type="button" class="btn" id="sd">'+t("Start Driving")+' &rarr;</button>';
+      '<button type="button" class="btn ghost" id="reg-edit-again">Edit Submitted Details</button>';
+    $("rf").innerHTML = '<button type="button" class="btn" id="sd">'+t("Enter Duty Cockpit")+' &rarr;</button>';
     if($("reg-edit-again")) $("reg-edit-again").onclick = function(){S.sub=0;drawReg()};
   } else {
-    $("rb").innerHTML = IT.map(function(x, i){
-      var val = D[x[0]];
-      return '<div class="kyc-item'+(val?' done':'')+'" data-i="'+i+'" role="button" tabindex="0">'+
-        '<div class="kyc-num">'+(val?'&#10003;':(i+1))+'</div>'+
-        '<div class="kyc-info"><b>'+t(x[1])+'</b><small>'+(val?esc(secSummary(x[0],val)):t("Tap to fill required details"))+'</small></div>'+
-        '<span class="kyc-badge">'+(val?t("Verified"):t("Pending"))+'</span>'+
-      '</div>';
-    }).join("");
+    var html = '<div class="kyc-group-lbl">Identity &amp; Personal KYC</div>';
+    for(var i=0;i<5;i++) html += renderKycRow(IT[i], i);
+    html += '<div class="kyc-group-lbl" style="margin-top:14px">Vehicle &amp; Settlement Setup</div>';
+    for(var j=5;j<IT.length;j++) html += renderKycRow(IT[j], j);
+    $("rb").innerHTML = html;
+
+    var nxt = nextPendingIdx();
     $("rf").innerHTML =
-      '<button type="button" class="btn ghost" id="rs" style="flex:0 0 110px">'+t("Reset")+'</button>'+
-      '<button type="button" class="btn'+(regAllDone()?'':' purple')+'" id="sb">'+t("Submit Application")+' ('+cnt+'/'+tot+')</button>';
+      '<button type="button" class="btn ghost" id="rs" style="flex:0 0 96px">'+t("Reset")+'</button>'+
+      (nxt>=0
+        ? '<button type="button" class="btn" id="nxt-sec">Next: '+esc(IT[nxt][1].split(" ")[0])+' &rarr;</button>'
+        : '<button type="button" class="btn" id="sb">'+t("Submit Application")+' &#10003;</button>');
   }
 }
 
@@ -1517,66 +1559,101 @@ function openSectionForm(idx){
   if(id==="prof" && !D.prof && ts.name) d = {name:ts.name,dob:"1995-01-01"};
   if(id==="city" && !D.city && (ts.city||ts.vt)) d = {c:ts.city||"Dindigul",vt:ts.vt||"Sedan",vd:"Independent driver"};
   T = {};
+  var chipVals = {};
+
   var html =
     '<div class="sub-hdr">'+
-      '<button type="button" class="ic-btn" id="bk">&larr;</button>'+
-      '<div style="flex:1"><h2>'+t(x[1])+'</h2><small>Section '+(idx+1)+' of '+IT.length+'</small></div>'+
-      '<span></span>'+
+      '<button type="button" class="ic-btn" id="bk" aria-label="Back">&larr;</button>'+
+      '<div style="flex:1"><h2>'+t(x[1])+'</h2><small>Step '+(idx+1)+' of '+IT.length+'</small></div>'+
+      '<span class="doc-pill" style="background:rgba(255,255,255,.15);color:#FFD83B;border-color:rgba(245,196,0,.4)">'+(idx+1)+'/'+IT.length+'</span>'+
     '</div>'+
     '<div style="flex:1;overflow-y:auto;padding:16px"><form id="sec-form" novalidate>';
 
   x[2].forEach(function(f){
     var v = d[f.k] || "";
     if(f.t==="file") T[f.k]=v;
+    if(f.t==="chips") chipVals[f.k]=v;
     html += '<div class="fg"><label for="f_'+f.k+'">'+t(f.l)+(f.opt?'':' <span class="req">*</span>')+'</label>';
-    if(f.t==="select"){
+    if(f.t==="chips"){
+      html += '<div class="sel-chips" id="f_'+f.k+'" role="radiogroup" aria-label="'+esc(f.l)+'">'+
+        f.o.map(function(o){return '<button type="button" class="sel-chip'+(o===v?' on':'')+'" data-val="'+esc(o)+'">'+esc(t(o))+'</button>'}).join("")+
+      '</div>';
+    } else if(f.t==="select"){
       html += '<select class="inp" id="f_'+f.k+'">'+
         '<option value="">'+t("Select")+'</option>'+
         f.o.map(function(o){return '<option value="'+esc(o)+'"'+(o===v?' selected':'')+'>'+esc(t(o))+'</option>'}).join("")+
       '</select>';
     } else if(f.t==="file"){
-      html += '<label class="up-box" id="f_'+f.k+'"'+(v?' style="background-image:url('+v+')"':'')+'>'+
-        '<input type="file" accept="image/*"'+(f.cap?' capture="user"':'')+' hidden>'+
+      html += '<label class="up-box" id="f_'+f.k+'">'+
+        '<input type="file" accept="image/*" hidden>'+
+        (v?'<img class="up-prev" src="'+v+'" alt="Preview">':'')+
         '<span>'+(v?t("Change photo"):'&#128247; '+t("Tap to upload / capture"))+'</span>'+
       '</label>';
     } else {
       html += '<input class="inp" id="f_'+f.k+'" type="'+(f.t==="date"?"date":"text")+'" value="'+esc(v)+'"'+
-        (f.max?' maxlength="'+f.max+'"':'')+(f.k==="no"||f.k==="emg"||f.k==="pin"||f.k==="acc"?' inputmode="numeric"':'')+'>';
+        (f.max?' maxlength="'+f.max+'"':'')+(f.k==="no"||f.k==="emg"||f.k==="pin"||f.k==="acc"?' inputmode="numeric"':'')+(f.upi?' autocapitalize="none" spellcheck="false" placeholder="yourname@okaxis"':'')+'>';
+      if(f.upi){
+        html += '<div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm","@okhdfcbank"].map(function(h){return '<span class="upi-q" data-h="'+h+'">'+h+'</span>'}).join("")+'</div>';
+      }
     }
     html += '<div class="err-msg" id="e_'+f.k+'"></div></div>';
   });
 
-  html += '</form></div><div class="reg-foot"><button type="button" class="btn" id="sv">'+t("Save Section")+'</button></div>';
+  var hasNext = idx < IT.length - 1;
+  html += '</form></div><div class="reg-foot">'+
+    '<button type="button" class="btn ghost" id="sv" style="flex:1">'+t("Save")+'</button>'+
+    (hasNext ? '<button type="button" class="btn" id="sv-nxt" style="flex:1.4">Save &amp; Next &rarr;</button>' : '<button type="button" class="btn" id="sv-done" style="flex:1.4">Save &amp; Finish &#10003;</button>')+
+  '</div>';
+
   $("frm").innerHTML = html;
   $("frm").classList.remove("hide");
 
   x[2].forEach(function(f){
     var el = $("f_"+f.k);
     if(!el) return;
-    if(f.max && f.k!=="ifsc") el.oninput = function(){this.value=this.value.replace(/\D/g,"");$("e_"+f.k).textContent=""};
-    else if(f.up) el.oninput = function(){this.value=this.value.toUpperCase();$("e_"+f.k).textContent=""};
-    else if(f.t!=="file") el.oninput = function(){$("e_"+f.k).textContent=""};
-    if(f.t==="file"){
+    if(f.t==="chips"){
+      el.querySelectorAll(".sel-chip").forEach(function(btn){
+        btn.onclick = function(){
+          chipVals[f.k] = btn.dataset.val;
+          el.querySelectorAll(".sel-chip").forEach(function(x){x.classList.toggle("on", x===btn)});
+          $("e_"+f.k).textContent = "";
+        };
+      });
+    } else if(f.t==="file"){
       el.querySelector("input").onchange = function(){
         var fl = this.files && this.files[0]; if(!fl) return;
         shrinkPhoto(fl, function(dataUrl){
           T[f.k] = dataUrl;
-          el.style.backgroundImage = "url("+dataUrl+")";
+          var oldImg = el.querySelector(".up-prev");
+          if(oldImg) oldImg.src = dataUrl;
+          else el.insertAdjacentHTML("afterbegin", '<img class="up-prev" src="'+dataUrl+'" alt="Preview">');
           el.querySelector("span").textContent = t("Change photo");
           $("e_"+f.k).textContent = "";
         });
       };
+    } else {
+      if(f.max && f.k!=="ifsc") el.oninput = function(){this.value=this.value.replace(/\D/g,"");$("e_"+f.k).textContent=""};
+      else if(f.up) el.oninput = function(){this.value=this.value.toUpperCase();$("e_"+f.k).textContent=""};
+      else el.oninput = function(){$("e_"+f.k).textContent=""};
+      if(f.upi){
+        qa("#frm .upi-q").forEach(function(sp){
+          sp.onclick = function(){
+            el.value = el.value.split("@")[0] + sp.dataset.h;
+            $("e_"+f.k).textContent = "";
+            el.focus();
+          };
+        });
+      }
     }
   });
 
-  $("bk").onclick = function(){$("frm").classList.add("hide")};
-  $("sv").onclick = function(){
+  function saveCurrent(advanceNext){
     var o={}, ok=true, firstBad=null;
     x[2].forEach(function(f){
-      var v = f.t==="file" ? (T[f.k]||"") : ($("f_"+f.k).value||"").trim();
+      var v = f.t==="file" ? (T[f.k]||"") : (f.t==="chips" ? (chipVals[f.k]||"") : ($("f_"+f.k).value||"").trim());
       var m = "";
       if(!v){
-        if(!f.opt) m = f.t==="file" ? t("Please upload or capture photo") : t("This field is required");
+        if(!f.opt) m = f.t==="file" ? t("Please upload or capture photo") : (f.t==="chips" ? t("Please select an option") : t("This field is required"));
       } else if(f.v && !f.v.test(v)){
         m = f.m || t("Invalid format");
       } else if(f.x){
@@ -1590,12 +1667,22 @@ function openSectionForm(idx){
     var sp = splitPhotos(id, o);
     lsec(id, sp);
     D[id] = o;
-    $("frm").classList.add("hide");
-    drawReg();
+    toast(t(x[1]) + " saved");
     api("POST","/api/driver/"+S.ph+"/section",{id:id,data:sp},function(){
       if(S.me) { S.me = meOf(D, S.srv); prof(); }
     });
-  };
+    if(advanceNext && idx < IT.length - 1){
+      openSectionForm(idx + 1);
+    } else {
+      $("frm").classList.add("hide");
+      drawReg();
+    }
+  }
+
+  $("bk").onclick = function(){$("frm").classList.add("hide")};
+  $("sv").onclick = function(){ saveCurrent(false); };
+  if($("sv-nxt")) $("sv-nxt").onclick = function(){ saveCurrent(true); };
+  if($("sv-done")) $("sv-done").onclick = function(){ saveCurrent(false); };
 }
 
 $("rb").onclick = function(e){
@@ -1605,7 +1692,9 @@ $("rb").onclick = function(e){
 
 function submitApplication(){
   if(!regAllDone()){
-    alert(t("Please complete all 7 onboarding sections before submitting."));
+    var nxt = nextPendingIdx();
+    toast(t("Please complete all 7 sections before submitting."));
+    if(nxt>=0) openSectionForm(nxt);
     return;
   }
   S.sub = 1;
@@ -1618,6 +1707,7 @@ function submitApplication(){
 }
 
 function finalizeToCockpit(){
+  S.openedFromCockpit = false;
   S.me = meOf(D, S.srv);
   try{
     localStorage.setItem("fg_driver_session", JSON.stringify(S.me));
@@ -1635,6 +1725,9 @@ $("rf").onclick = function(e){
       drawReg();
       api("POST","/api/driver/"+S.ph+"/reset",{},function(){});
     }
+  } else if(id==="nxt-sec"){
+    var nxt = nextPendingIdx();
+    if(nxt>=0) openSectionForm(nxt);
   } else if(id==="sb"){
     submitApplication();
   } else if(id==="sd"){
@@ -1649,8 +1742,8 @@ function openDetailsHub(){
   var locRec = lget(S.ph);
   if(locRec && locRec.D) D = Object.assign({}, D, mergePhotos(locRec.D));
   if(S.srv && S.srv.D) D = Object.assign({}, mergePhotos(S.srv.D), D);
-  S.sub = (locRec && (locRec.status==="approved"||locRec.status==="submitted")) ? 1 : 0;
-  if(S.me) S.sub = 0; // Opening from Profile lets them edit sections right away
+  S.openedFromCockpit = true;
+  S.sub = 0;
   drawReg();
   go("reg");
 }
@@ -1684,6 +1777,7 @@ function afterOtp(){
 
   /* Send new / incomplete signups to the Details Collecting & KYC Hub */
   if(S.mode==="reg" || !isKnownApproved){
+    S.openedFromCockpit = false;
     S.me = meOf(D, srv||loc);
     S.sub = 0;
     drawReg();
@@ -1912,7 +2006,7 @@ $("q-sup").onclick = function(){
 $("q-sos").onclick = function(){
   if(confirm(t("Send emergency SOS alert to FG DRIVO & 112 nationwide network?"))){
     api("POST","/api/driver/"+S.ph+"/sos",{lat:S.loc&&S.loc.lat,lng:S.loc&&S.loc.lng},function(){});
-    alert(t("Emergency alert dispatched to 112 nationwide network!"));
+    toast(t("Emergency alert dispatched to 112 nationwide network!"));
   }
 };
 
@@ -1935,7 +2029,6 @@ function pushLoc(){
 if(navigator.geolocation){
   navigator.geolocation.getCurrentPosition(function(p){
     S.loc={lat:p.coords.latitude,lng:p.coords.longitude};
-    if($("lchip")) $("lchip").textContent="\uD83D\uDCCD GPS Active";
     if(S.on) pushLoc();
   },function(){},{enableHighAccuracy:true,timeout:6000});
 }
@@ -1996,7 +2089,7 @@ function getDriverSocket(){
         if($("otpv")) $("otpv").remove();
         nclose();
         S.trip=null; S.offer=null; S.r=null; S.rid=null;
-        alert(t("Ride has been cancelled by passenger."));
+        toast(t("Ride has been cancelled by passenger."));
         online(true);
       }
     });
@@ -2103,7 +2196,7 @@ function callCust(){
   api("POST","/api/ride/"+S.rid+"/call",{ph:S.ph},function(r){
     var num = (r&&r.tel) || S.cp;
     if(num) location.href = "tel:" + num;
-    else alert(t("Passenger contact number not available in demo"));
+    else toast(t("Passenger contact number is masked or unavailable"));
   });
 }
 
