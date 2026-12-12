@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Send, Phone, CheckCheck, Sparkles, Mic } from 'lucide-react';
+import { X, Send, Phone, CheckCheck } from 'lucide-react';
 import { MOCK_DRIVER } from '../../data/mockData';
+import { RideXAPI } from '../../services/api';
+import { socketService } from '../../services/socket';
 
 export default function DriverChatDrawer({
   isOpen = false,
   onClose,
   onOpenCall,
   driver = MOCK_DRIVER,
+  rideId = null,
 }) {
   const passengerName = (() => {
     try {
@@ -17,19 +20,20 @@ export default function DriverChatDrawer({
         if (u.name && u.name !== 'Ashfar Khan') return u.name.split(' ')[0];
       }
     } catch (e) {}
-    return 'there';
+    return 'Passenger';
   })();
 
   const [messages, setMessages] = useState([
     {
       id: 1,
       sender: 'driver',
-      text: `Hello ${passengerName}! I have accepted your ride and am on my way in my ${driver.vehicle?.model || 'White Swift Dzire'}.`,
+      text: `Hello ${passengerName}! I have accepted your ride and am on my way in my ${driver.vehicle?.model || 'Swift Dzire'}.`,
       time: 'Just now',
     },
   ]);
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [isLiveSynced, setIsLiveSynced] = useState(false);
   const messagesEndRef = useRef(null);
 
   const quickChips = [
@@ -50,14 +54,61 @@ export default function DriverChatDrawer({
     }
   }, [isOpen, messages, isTyping]);
 
+  // Real two-way chat sync via REST + Socket.IO when rideId is active
+  useEffect(() => {
+    if (!rideId) return;
+    let mounted = true;
+    socketService.subscribeToRide(rideId);
+
+    RideXAPI.getRideChat(rideId)
+      .then((res) => {
+        if (!mounted || !res?.messages) return;
+        setIsLiveSynced(true);
+        if (res.messages.length > 0) {
+          setMessages(
+            res.messages.map((m) => ({
+              id: m.id,
+              sender: m.sender === 'driver' ? 'driver' : 'user',
+              senderName: m.senderName,
+              text: m.text,
+              time: m.createdAt
+                ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : 'Now',
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+
+    const unbind = socketService.on('ride:chat_message', (msg) => {
+      if (!msg || (msg.rideId && msg.rideId !== rideId)) return;
+      const mapped = {
+        id: msg.id,
+        sender: msg.sender === 'driver' ? 'driver' : 'user',
+        senderName: msg.senderName,
+        text: msg.text,
+        time: msg.createdAt
+          ? new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setMessages((prev) => (prev.some((x) => x.id === mapped.id) ? prev : [...prev, mapped]));
+    });
+
+    return () => {
+      mounted = false;
+      unbind();
+    };
+  }, [rideId, isOpen]);
+
   if (!isOpen) return null;
 
-  const handleSend = (textToSend = null) => {
+  const handleSend = async (textToSend = null) => {
     const text = (textToSend || inputText).trim();
     if (!text) return;
 
+    const tempId = `local-${Date.now()}`;
     const userMsg = {
-      id: Date.now(),
+      id: tempId,
       sender: 'user',
       text,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -66,21 +117,35 @@ export default function DriverChatDrawer({
     setMessages((prev) => [...prev, userMsg]);
     if (!textToSend) setInputText('');
 
-    // Simulate driver typing and response
+    if (rideId) {
+      try {
+        const res = await RideXAPI.sendRideChat(rideId, {
+          sender: 'passenger',
+          senderName: passengerName,
+          text,
+        });
+        if (res?.message?.id) {
+          setIsLiveSynced(true);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, id: res.message.id } : m))
+          );
+        }
+        return;
+      } catch (err) {
+        console.warn('[DriverChatDrawer] Real chat send failed, keeping local message:', err.message);
+      }
+    }
+
+    // Fallback reply only when no live backend rideId is attached
     setIsTyping(true);
     setTimeout(() => {
       setIsTyping(false);
-      let reply = 'Got it sir, I will follow your instructions!';
+      let reply = 'Got it, I will follow your instructions!';
       const lower = text.toLowerCase();
-      if (lower.includes('ac')) {
-        reply = 'AC is already turned on at 22°C sir, see you shortly!';
-      } else if (lower.includes('gate') || lower.includes('pickup') || lower.includes('at')) {
-        reply = 'Understood! I will pull up right in front of the gate with hazard lights on.';
-      } else if (lower.includes('luggage') || lower.includes('bag')) {
-        reply = 'No problem at all! The car boot is empty and ready for your bags.';
-      } else if (lower.includes('call')) {
-        reply = 'Yes sir, I will ring you as soon as I reach the pin.';
-      }
+      if (lower.includes('ac')) reply = 'AC is turned on, see you shortly!';
+      else if (lower.includes('gate') || lower.includes('pickup')) reply = 'Understood! Pulling up right in front of your pickup pin.';
+      else if (lower.includes('luggage') || lower.includes('bag')) reply = 'No problem! The car boot is ready for your bags.';
+      else if (lower.includes('call')) reply = 'Yes, I will call as soon as I reach.';
 
       setMessages((prev) => [
         ...prev,
@@ -91,7 +156,7 @@ export default function DriverChatDrawer({
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
-    }, 1400);
+    }, 1000);
   };
 
   return (
@@ -272,7 +337,7 @@ export default function DriverChatDrawer({
                 borderRadius: '10px',
               }}
             >
-              🔒 Messages are masked & encrypted for your safety
+              🔒 {isLiveSynced ? 'Live Two-Way Driver Chat · Synced' : 'Messages are masked & encrypted for your safety'}
             </span>
           </div>
 

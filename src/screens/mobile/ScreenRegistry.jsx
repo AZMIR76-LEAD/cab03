@@ -5201,6 +5201,7 @@ export function Screen15DriverAssigned({ onNavigate }) {
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         driver={activeDriver}
+        rideId={GLOBAL_ACTIVE_RIDE?.id || null}
         onOpenCall={() => { setIsChatOpen(false); setIsCallOpen(true); }}
       />
 
@@ -5403,6 +5404,7 @@ export function Screen16DriverArriving({ onNavigate }) {
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         driver={activeDriver}
+        rideId={GLOBAL_ACTIVE_RIDE?.id || null}
         onOpenCall={() => { setIsChatOpen(false); setIsCallOpen(true); }}
       />
 
@@ -5510,6 +5512,7 @@ export function Screen17DriverArrived({ onNavigate }) {
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         driver={activeDriver}
+        rideId={GLOBAL_ACTIVE_RIDE?.id || null}
         onOpenCall={() => { setIsChatOpen(false); setIsCallOpen(true); }}
       />
       <DriverCallModal
@@ -5608,6 +5611,7 @@ export function Screen18TripStarted({ onNavigate }) {
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         driver={activeDriver}
+        rideId={GLOBAL_ACTIVE_RIDE?.id || null}
         onOpenCall={() => { setIsChatOpen(false); setIsCallOpen(true); }}
       />
       <DriverCallModal
@@ -5792,6 +5796,7 @@ export function Screen19TripInProgress({ onNavigate }) {
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         driver={activeDriver}
+        rideId={GLOBAL_ACTIVE_RIDE?.id || null}
         onOpenCall={() => { setIsChatOpen(false); setIsCallOpen(true); }}
       />
 

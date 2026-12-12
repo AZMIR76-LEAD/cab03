@@ -240,6 +240,9 @@ export const initialSeedData = {
       }
     }
   },
+  deviceTokens: [],
+  rideMessages: {},
+  sosAlerts: [],
 };
 
 class DatabaseManager {
@@ -348,8 +351,47 @@ class DatabaseManager {
           phone VARCHAR(32) PRIMARY KEY,
           status VARCHAR(32) DEFAULT 'draft',
           details JSONB NOT NULL DEFAULT '{}'::jsonb,
+          review_note TEXT,
+          reviewed_at TIMESTAMP WITH TIME ZONE,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        ALTER TABLE driver_registrations ADD COLUMN IF NOT EXISTS review_note TEXT;
+        ALTER TABLE driver_registrations ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP WITH TIME ZONE;
+
+        CREATE TABLE IF NOT EXISTS device_tokens (
+          id VARCHAR(64) PRIMARY KEY,
+          role VARCHAR(24) NOT NULL,
+          target_id VARCHAR(64),
+          phone VARCHAR(32),
+          token TEXT UNIQUE NOT NULL,
+          platform VARCHAR(32) DEFAULT 'web',
+          device_name VARCHAR(128),
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS ride_messages (
+          id VARCHAR(64) PRIMARY KEY,
+          ride_id VARCHAR(64) NOT NULL,
+          sender VARCHAR(24) NOT NULL,
+          sender_name VARCHAR(128),
+          text TEXT NOT NULL,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS sos_alerts (
+          id VARCHAR(64) PRIMARY KEY,
+          actor_type VARCHAR(24) NOT NULL,
+          actor_phone VARCHAR(32),
+          actor_name VARCHAR(128),
+          ride_id VARCHAR(64),
+          lat NUMERIC(10,6),
+          lng NUMERIC(10,6),
+          status VARCHAR(24) DEFAULT 'open',
+          note TEXT,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+          resolved_at TIMESTAMP WITH TIME ZONE
         );
 
         ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
@@ -777,6 +819,8 @@ class DatabaseManager {
           if (!cleanPh) return;
           this.data.driverRegistrations[cleanPh] = {
             status: row.status || 'draft',
+            reviewNote: row.review_note || null,
+            reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).getTime() : null,
             created: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
             D: row.details || {},
           };
@@ -786,6 +830,51 @@ class DatabaseManager {
           await this.syncDriverRegistrationToPostgres(ph, rec);
         }
       }
+
+      // Load device push tokens
+      const tokenRes = await this.pgPool.query('SELECT * FROM device_tokens ORDER BY updated_at DESC LIMIT 200');
+      this.data.deviceTokens = tokenRes.rows.map((row) => ({
+        id: row.id,
+        role: row.role,
+        targetId: row.target_id,
+        phone: row.phone,
+        token: row.token,
+        platform: row.platform,
+        deviceName: row.device_name,
+        updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
+      }));
+
+      // Load recent ride chat messages
+      const msgRes = await this.pgPool.query('SELECT * FROM ride_messages ORDER BY created_at ASC LIMIT 500');
+      const groupedMsgs = {};
+      msgRes.rows.forEach((row) => {
+        if (!groupedMsgs[row.ride_id]) groupedMsgs[row.ride_id] = [];
+        groupedMsgs[row.ride_id].push({
+          id: row.id,
+          rideId: row.ride_id,
+          sender: row.sender,
+          senderName: row.sender_name || (row.sender === 'driver' ? 'Driver Partner' : 'Passenger'),
+          text: row.text,
+          createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+        });
+      });
+      this.data.rideMessages = { ...(this.data.rideMessages || {}), ...groupedMsgs };
+
+      // Load SOS alerts
+      const sosRes = await this.pgPool.query('SELECT * FROM sos_alerts ORDER BY created_at DESC LIMIT 100');
+      this.data.sosAlerts = sosRes.rows.map((row) => ({
+        id: row.id,
+        actorType: row.actor_type,
+        actorPhone: row.actor_phone,
+        actorName: row.actor_name,
+        rideId: row.ride_id,
+        lat: row.lat ? parseFloat(row.lat) : null,
+        lng: row.lng ? parseFloat(row.lng) : null,
+        status: row.status || 'open',
+        note: row.note || '',
+        createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+        resolvedAt: row.resolved_at ? new Date(row.resolved_at).toISOString() : null,
+      }));
 
       console.log('\x1b[32m[PostgreSQL Engine]\x1b[0m State synchronized from cloud database.');
     } catch (err) {
@@ -1005,12 +1094,18 @@ class DatabaseManager {
           }
         }
       }
+      if (!Array.isArray(this.data.deviceTokens)) this.data.deviceTokens = [];
+      if (!this.data.rideMessages) this.data.rideMessages = {};
+      if (!Array.isArray(this.data.sosAlerts)) this.data.sosAlerts = [];
     } catch (err) {
       console.warn('[DB Engine] Using fallback in-memory store:', err.message);
       this.data = { ...initialSeedData };
       if (!this.data.activeRides) this.data.activeRides = {};
       if (!this.data.users) this.data.users = {};
       if (!this.data.driverRegistrations) this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+      if (!Array.isArray(this.data.deviceTokens)) this.data.deviceTokens = [];
+      if (!this.data.rideMessages) this.data.rideMessages = {};
+      if (!Array.isArray(this.data.sosAlerts)) this.data.sosAlerts = [];
     }
   }
 
@@ -1024,13 +1119,22 @@ class DatabaseManager {
     if (!cleanPhone) return;
     try {
       await this.pgPool.query(
-        `INSERT INTO driver_registrations (phone, status, details, created_at, updated_at)
-         VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), CURRENT_TIMESTAMP)
+        `INSERT INTO driver_registrations (phone, status, details, review_note, reviewed_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, to_timestamp($6 / 1000.0), CURRENT_TIMESTAMP)
          ON CONFLICT (phone) DO UPDATE SET
            status = EXCLUDED.status,
            details = EXCLUDED.details,
+           review_note = EXCLUDED.review_note,
+           reviewed_at = EXCLUDED.reviewed_at,
            updated_at = CURRENT_TIMESTAMP`,
-        [cleanPhone, record.status || 'draft', JSON.stringify(record.D || {}), record.created || Date.now()]
+        [
+          cleanPhone,
+          record.status || 'draft',
+          JSON.stringify(record.D || {}),
+          record.reviewNote || null,
+          record.reviewedAt ? new Date(record.reviewedAt) : null,
+          record.created || Date.now(),
+        ]
       );
     } catch (err) {
       console.warn('[PostgreSQL Engine] Driver KYC sync warning:', err.message);
@@ -1125,17 +1229,280 @@ class DatabaseManager {
     if (!this.data.driverRegistrations) {
       this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
     }
+    const targetStatus = process.env.REQUIRE_ADMIN_KYC_APPROVAL === 'true' ? 'submitted' : 'approved';
     let driver = this.data.driverRegistrations[cleanPhone];
     if (!driver) {
       driver = { status: 'submitted', created: Date.now(), D: {} };
       this.data.driverRegistrations[cleanPhone] = driver;
     } else {
-      driver.status = 'approved';
+      driver.status = targetStatus;
     }
+    driver.submittedAt = Date.now();
     this.save();
     await this.syncDriverRegistrationToPostgres(cleanPhone, driver);
     await this.syncDriverProfileToPostgres(cleanPhone, driver);
     return driver;
+  }
+
+  getAllDriverRegistrations() {
+    if (!this.data.driverRegistrations) {
+      this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+    }
+    return this.data.driverRegistrations;
+  }
+
+  async updateDriverKycStatus(phone, status, reviewNote = '') {
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return null;
+    if (!this.data.driverRegistrations) {
+      this.data.driverRegistrations = { ...initialSeedData.driverRegistrations };
+    }
+    let rec = this.data.driverRegistrations[cleanPhone];
+    if (!rec) {
+      rec = { status: status || 'submitted', created: Date.now(), D: {} };
+      this.data.driverRegistrations[cleanPhone] = rec;
+    }
+    rec.status = status;
+    rec.reviewNote = reviewNote || '';
+    rec.reviewedAt = Date.now();
+
+    const drivers = this.data.drivers || [];
+    const driverId = `DRV-${cleanPhone.slice(-4)}`;
+    const dIdx = drivers.findIndex(
+      (d) => this.normalizePhone10(d.phone) === cleanPhone || d.id === driverId
+    );
+    if (dIdx >= 0) {
+      drivers[dIdx].kycStatus = status;
+      drivers[dIdx].status = status === 'approved' ? 'available' : status;
+      if (status !== 'approved') {
+        drivers[dIdx].isOnline = false;
+      }
+      this.data.drivers = drivers;
+    } else if (status === 'approved') {
+      const prof = rec.D?.prof || {};
+      const city = rec.D?.city || {};
+      drivers.push({
+        id: driverId,
+        name: prof.name || `Driver ${cleanPhone.slice(-4)}`,
+        phone: `+91 ${cleanPhone}`,
+        rating: 4.88,
+        tripsCount: 0,
+        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+        vehicle: {
+          model: city.model || city.vt || 'Sedan',
+          category: String(city.vt || 'sedan').toLowerCase(),
+          licensePlate: city.vn || `TN 57 FG ${cleanPhone.slice(-4)}`,
+          color: 'White',
+        },
+        coords: { lat: 10.3673, lng: 77.9803 },
+        kycStatus: 'approved',
+        status: 'available',
+        isOnline: false,
+      });
+      this.data.drivers = drivers;
+    }
+
+    this.save();
+    await this.syncDriverRegistrationToPostgres(cleanPhone, rec);
+    await this.syncDriverProfileToPostgres(cleanPhone, rec);
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          'UPDATE drivers SET status = $1, is_online = COALESCE(is_online, false) AND $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
+          [status === 'approved' ? 'available' : status, status === 'approved', driverId]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] Driver status sync warning:', err.message);
+      }
+    }
+    return { phone: cleanPhone, registration: rec };
+  }
+
+  async saveDeviceToken({ role = 'passenger', targetId = '', phone = '', token, platform = 'web', deviceName = '' }) {
+    if (!token) return null;
+    if (!Array.isArray(this.data.deviceTokens)) this.data.deviceTokens = [];
+    const cleanPhone = this.normalizePhone10(phone);
+    const id = `TOK-${Math.random().toString(36).slice(2, 10)}`;
+    const nowIso = new Date().toISOString();
+    const record = {
+      id,
+      role,
+      targetId: targetId || (cleanPhone ? (role === 'driver' ? `DRV-${cleanPhone.slice(-4)}` : cleanPhone) : 'guest'),
+      phone: cleanPhone || phone || '',
+      token: String(token),
+      platform: platform || 'web',
+      deviceName: deviceName || 'FG Drivo Client',
+      updatedAt: nowIso,
+    };
+
+    const idx = this.data.deviceTokens.findIndex((t) => t.token === record.token);
+    if (idx >= 0) {
+      record.id = this.data.deviceTokens[idx].id;
+      this.data.deviceTokens[idx] = { ...this.data.deviceTokens[idx], ...record };
+    } else {
+      this.data.deviceTokens.unshift(record);
+      if (this.data.deviceTokens.length > 500) this.data.deviceTokens.length = 500;
+    }
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO device_tokens (id, role, target_id, phone, token, platform, device_name, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
+           ON CONFLICT (token) DO UPDATE SET
+             role = EXCLUDED.role,
+             target_id = EXCLUDED.target_id,
+             phone = EXCLUDED.phone,
+             platform = EXCLUDED.platform,
+             device_name = EXCLUDED.device_name,
+             updated_at = CURRENT_TIMESTAMP`,
+          [record.id, record.role, record.targetId, record.phone, record.token, record.platform, record.deviceName]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] saveDeviceToken warning:', err.message);
+      }
+    }
+    return record;
+  }
+
+  async removeDeviceToken(token) {
+    if (!token) return;
+    if (Array.isArray(this.data.deviceTokens)) {
+      this.data.deviceTokens = this.data.deviceTokens.filter((t) => t.token !== token);
+      this.save();
+    }
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query('DELETE FROM device_tokens WHERE token = $1', [token]);
+      } catch (err) {}
+    }
+  }
+
+  getDeviceTokens({ role, phone, targetId } = {}) {
+    const list = Array.isArray(this.data.deviceTokens) ? this.data.deviceTokens : [];
+    const cleanPhone = phone ? this.normalizePhone10(phone) : '';
+    return list.filter((item) => {
+      if (role && item.role !== role) return false;
+      if (cleanPhone && this.normalizePhone10(item.phone) !== cleanPhone) return false;
+      if (targetId && item.targetId !== targetId) return false;
+      return true;
+    });
+  }
+
+  async addRideMessage({ rideId, sender = 'passenger', senderName = '', text }) {
+    if (!rideId || !text) return null;
+    if (!this.data.rideMessages) this.data.rideMessages = {};
+    if (!Array.isArray(this.data.rideMessages[rideId])) this.data.rideMessages[rideId] = [];
+    const msg = {
+      id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      rideId,
+      sender,
+      senderName: senderName || (sender === 'driver' ? 'Driver Partner' : 'Passenger'),
+      text: String(text).trim().slice(0, 600),
+      createdAt: new Date().toISOString(),
+    };
+    this.data.rideMessages[rideId].push(msg);
+    if (this.data.rideMessages[rideId].length > 100) {
+      this.data.rideMessages[rideId] = this.data.rideMessages[rideId].slice(-100);
+    }
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO ride_messages (id, ride_id, sender, sender_name, text, created_at)
+           VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
+          [msg.id, msg.rideId, msg.sender, msg.senderName, msg.text]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] addRideMessage warning:', err.message);
+      }
+    }
+    return msg;
+  }
+
+  getRideMessages(rideId) {
+    if (!rideId || !this.data.rideMessages) return [];
+    return this.data.rideMessages[rideId] || [];
+  }
+
+  async addSosAlert({ actorType = 'driver', actorPhone = '', actorName = '', rideId = null, lat = null, lng = null, note = '' }) {
+    if (!Array.isArray(this.data.sosAlerts)) this.data.sosAlerts = [];
+    const alert = {
+      id: `SOS-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      actorType,
+      actorPhone: actorPhone || '',
+      actorName: actorName || (actorType === 'driver' ? 'Driver Partner' : 'Passenger'),
+      rideId: rideId || null,
+      lat: lat !== null && lat !== undefined ? Number(lat) : null,
+      lng: lng !== null && lng !== undefined ? Number(lng) : null,
+      status: 'open',
+      note: note || 'Emergency 112 trigger',
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+    this.data.sosAlerts.unshift(alert);
+    if (this.data.sosAlerts.length > 200) this.data.sosAlerts.length = 200;
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO sos_alerts (id, actor_type, actor_phone, actor_name, ride_id, lat, lng, status, note)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [alert.id, alert.actorType, alert.actorPhone, alert.actorName, alert.rideId, alert.lat, alert.lng, alert.status, alert.note]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] addSosAlert warning:', err.message);
+      }
+    }
+    return alert;
+  }
+
+  getSosAlerts() {
+    return Array.isArray(this.data.sosAlerts) ? this.data.sosAlerts : [];
+  }
+
+  async resolveSosAlert(id, note = 'Resolved by Fleet Operations') {
+    if (!Array.isArray(this.data.sosAlerts)) return null;
+    const alert = this.data.sosAlerts.find((a) => a.id === id);
+    if (!alert) return null;
+    alert.status = 'resolved';
+    alert.note = note || alert.note;
+    alert.resolvedAt = new Date().toISOString();
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          'UPDATE sos_alerts SET status = $1, note = $2, resolved_at = CURRENT_TIMESTAMP WHERE id = $3',
+          ['resolved', alert.note, id]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] resolveSosAlert warning:', err.message);
+      }
+    }
+    return alert;
+  }
+
+  addNotification({ category = 'system', title, desc, targetRole = 'passenger', targetPhone = '', unread = true }) {
+    if (!Array.isArray(this.data.notifications)) this.data.notifications = [];
+    const item = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      category,
+      title,
+      desc,
+      targetRole,
+      targetPhone: this.normalizePhone10(targetPhone) || '',
+      time: 'Just now',
+      createdAt: new Date().toISOString(),
+      unread,
+    };
+    this.data.notifications.unshift(item);
+    if (this.data.notifications.length > 100) this.data.notifications.length = 100;
+    this.save();
+    return item;
   }
 
   async resetDriverRegistration(phone) {

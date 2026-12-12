@@ -5,7 +5,8 @@ import { calculateFare, getAllFareEstimates } from '../services/pricingService.j
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { DispatchAlgorithmService } from '../services/dispatchAlgorithmService.js';
 import { RoutesService } from '../services/routesService.js';
-import { broadcastRideOffer, emitRideEvent } from '../services/socketService.js';
+import { broadcastRideOffer, emitRideEvent, emitAdminEvent } from '../services/socketService.js';
+import { PushService } from '../services/pushService.js';
 import { ApiError } from '../middleware/errorHandler.js';
 
 export class RidesController {
@@ -166,6 +167,15 @@ export class RidesController {
     });
 
     console.log(`\x1b[32m[Dispatch]\x1b[0m New ride ${rideId} (${targetCategory}) broadcasted to driver pool: ${newRide.pickup} -> ${newRide.destination} (₹${totalFare}) [Matching Online: ${onlineDrivers.length}]`);
+
+    emitAdminEvent('admin:fleet_updated', { type: 'ride_requested', rideId, fare: totalFare, category: targetCategory });
+    PushService.send({
+      role: 'driver',
+      category: 'ride_offer',
+      title: `New ${pricing.name} Ride · ₹${totalFare}`,
+      body: `${newRide.pickup} → ${newRide.destination} (${distanceKm} km)`,
+      data: { rideId, category: targetCategory, fare: totalFare },
+    }).catch(() => {});
 
     if (!hasOnlineDrivers) {
       console.log(`\x1b[33m[Dispatch]\x1b[0m 0 drivers currently online for ${targetCategory} ride ${rideId}`);

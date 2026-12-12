@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#241052">
+<title>FG DRIVO · Fleet Operations & KYC Command Center</title>
+<link rel="icon" href="/driver/fg-logo.png" type="image/png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="/socket.io/socket.io.js" onerror="window._noSock=1"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root{
+  --p:#5427A8;
+  --p-dark:#241052;
+  --p-deep:#18093B;
+  --v:#7E52D6;
+  --v-soft:#F3EFF9;
+  --y:#F5C400;
+  --y-bright:#FFD83B;
+  --y-soft:#FFF8D6;
+  --w:#FFFFFF;
+  --bg:#F5F2FB;
+  --ink:#1F1138;
+  --muted:#685A85;
+  --border:#E4DAF6;
+  --g:#159957;
+  --g-soft:#E4F7EE;
+  --red:#DF2638;
+  --red-soft:#FDECEE;
+  --amber:#D97706;
+  --amber-soft:#FEF3C7;
+  --shadow:0 10px 28px rgba(36,16,82,.08);
+  --shadow-lg:0 20px 50px rgba(24,9,59,.22);
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+.hide{display:none!important}
+.num{font-variant-numeric:tabular-nums}
+
+/* Top Auth Gate */
+#auth-gate{
+  min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:radial-gradient(circle at 20% 20%, rgba(126,82,214,.35), transparent 45%),linear-gradient(145deg,var(--p-deep),var(--p-dark) 55%,var(--p));
+}
+.auth-card{
+  width:100%;max-width:440px;background:var(--w);border-radius:26px;padding:30px;
+  box-shadow:var(--shadow-lg);border:1px solid rgba(255,255,255,.25);
+}
+.brand-row{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.brand-row img{width:48px;height:48px;border-radius:14px;border:2px solid var(--y);background:var(--p-deep);object-fit:contain}
+.brand-row h1{margin:0;font-size:20px;font-weight:900;color:var(--p-deep)}
+.brand-row small{display:block;font-size:12px;color:var(--muted);font-weight:700}
+
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:800;color:var(--ink);margin-bottom:6px}
+.inp{
+  width:100%;height:44px;border-radius:12px;border:1.5px solid var(--border);
+  background:#FAF8FE;padding:0 12px;color:var(--ink);font-size:14px;font-weight:600;
+}
+textarea.inp{height:auto;min-height:80px;padding:10px 12px;resize:vertical}
+
+.btn{
+  border:0;border-radius:12px;padding:11px 16px;font-size:13.5px;font-weight:800;
+  cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  transition:transform .12s,opacity .15s;background:linear-gradient(135deg,var(--y),var(--y-bright));color:var(--p-deep);
+}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.purple{background:linear-gradient(135deg,var(--p),var(--v));color:var(--w)}
+.btn.green{background:var(--g);color:var(--w)}
+.btn.red{background:var(--red);color:var(--w)}
+.btn.soft{background:var(--v-soft);color:var(--p);border:1px solid var(--border)}
+.btn.ghost{background:var(--w);color:var(--ink);border:1px solid var(--border)}
+.btn.sm{padding:7px 11px;font-size:12px;border-radius:9px}
+
+/* Main Admin Shell */
+#shell{display:flex;min-height:100dvh}
+.side{
+  width:258px;flex:none;background:linear-gradient(180deg,var(--p-deep),var(--p-dark) 70%,#30166C);
+  color:var(--w);display:flex;flex-direction:column;padding:20px 14px;border-right:1px solid rgba(255,255,255,.08);
+}
+.side-brand{display:flex;align-items:center;gap:10px;padding:6px 8px 18px;border-bottom:1px solid rgba(255,255,255,.12);margin-bottom:14px}
+.side-brand img{width:40px;height:40px;border-radius:12px;border:2px solid var(--y);background:var(--w)}
+.side-brand b{display:block;font-size:16px;letter-spacing:.3px}
+.side-brand span{color:var(--y)}
+.side-brand small{display:block;font-size:11px;color:rgba(255,255,255,.72);font-weight:700}
+
+.nav-btn{
+  width:100%;border:0;background:transparent;color:rgba(255,255,255,.82);
+  padding:11px 12px;border-radius:12px;display:flex;align-items:center;gap:10px;
+  font-size:13.5px;font-weight:700;cursor:pointer;margin-bottom:5px;text-align:left;
+}
+.nav-btn:hover{background:rgba(255,255,255,.09);color:var(--w)}
+.nav-btn.on{background:var(--y);color:var(--p-deep);font-weight:900;box-shadow:0 8px 18px rgba(245,196,0,.25)}
+.nav-badge{
+  margin-left:auto;background:rgba(255,255,255,.16);color:var(--w);
+  padding:2px 8px;border-radius:99px;font-size:11px;font-weight:900;
+}
+.nav-btn.on .nav-badge{background:var(--p-deep);color:var(--y)}
+.nav-badge.alert{background:var(--red);color:var(--w)}
+
+.side-foot{margin-top:auto;padding-top:14px;border-top:1px solid rgba(255,255,255,.12);font-size:12px;color:rgba(255,255,255,.78)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{
+  background:var(--w);border-bottom:1px solid var(--border);padding:14px 24px;
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+}
+.topbar h2{margin:0;font-size:19px;font-weight:900;color:var(--p-deep)}
+.topbar small{color:var(--muted);font-weight:600;font-size:12.5px}
+.top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.live-pill{
+  display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;
+  font-size:12px;font-weight:800;background:var(--g-soft);color:var(--g);border:1px solid #A7E4C3;
+}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--g);animation:pulse 1.6s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(1.25)}}
+
+.content{padding:22px 24px;max-width:1440px;width:100%}
+
+/* KPI Grid & Cards */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
+.kpi{background:var(--w);border:1px solid var(--border);border-radius:18px;padding:16px;box-shadow:var(--shadow)}
+.kpi small{display:block;font-size:11.5px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.kpi b{display:block;font-size:26px;font-weight:900;color:var(--p-deep);margin:6px 0 4px}
+.kpi span{font-size:12px;font-weight:700;color:var(--g)}
+.kpi.warn b{color:var(--amber)}
+.kpi.crit b{color:var(--red)}
+
+.grid-2{display:grid;grid-template-columns:1.35fr 1fr;gap:18px;align-items:start}
+.card{background:var(--w);border:1px solid var(--border);border-radius:20px;padding:18px;box-shadow:var(--shadow);margin-bottom:18px}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.card-h h3{margin:0;font-size:16px;font-weight:900;color:var(--p-deep)}
+
+#fleet-map{width:100%;height:390px;border-radius:14px;border:1px solid var(--border);z-index:1}
+
+/* Filters & Status Pills */
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{
+  border:1.5px solid var(--border);background:var(--w);color:var(--ink);
+  padding:7px 13px;border-radius:99px;font-size:12.5px;font-weight:800;cursor:pointer;
+}
+.chip.on{background:var(--p);color:var(--w);border-color:var(--p)}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:99px;
+  font-size:11.5px;font-weight:800;text-transform:capitalize;white-space:nowrap;
+}
+.pill.approved,.pill.open-ok{background:var(--g-soft);color:var(--g)}
+.pill.submitted,.pill.draft{background:var(--amber-soft);color:#92400E}
+.pill.rejected,.pill.suspended,.pill.open{background:var(--red-soft);color:var(--red)}
+.pill.resolved,.pill.completed{background:var(--v-soft);color:var(--p)}
+
+/* Responsive Data Table (Modern Web Guidance pattern) */
+.table-wrapper{
+  overflow:auto;max-inline-size:100%;max-block-size:min(560px,68vh);
+  container-type:inline-size;border:1px solid var(--border);border-radius:14px;background:var(--w);
+}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+thead{position:sticky;inset-block-start:0;z-index:2;background:#F3EFF9}
+th,td{padding:11px 13px;text-align:left;border-bottom:1px solid #EFE9FA;vertical-align:middle}
+thead th{font-size:11.5px;font-weight:900;text-transform:uppercase;letter-spacing:.45px;color:var(--p-deep)}
+tbody th{position:sticky;inset-inline-start:0;background:var(--w);font-weight:800;color:var(--p-deep);z-index:1}
+tbody tr:hover td,tbody tr:hover th{background:#FAF7FF}
+caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+@container (width < 680px){
+  table,thead,tbody,tr,th,td{display:block}
+  thead{display:none}
+  tr{border-bottom:6px solid var(--bg);padding:8px 0}
+  tbody th{position:sticky;inset-block-start:0;background:var(--v-soft);border-bottom:1px solid var(--border)}
+  td{display:flex;justify-content:space-between;gap:12px;padding:7px 13px;border-bottom:1px dashed #EFE9FA}
+  td::before{content:attr(data-label) ": ";font-weight:800;color:var(--muted);flex:none}
+}
+
+/* Native <dialog> Inspection Modal */
+dialog{
+  width:min(760px,94vw);max-height:88dvh;border:1px solid var(--border);border-radius:22px;
+  padding:0;background:var(--w);color:var(--ink);box-shadow:var(--shadow-lg);overflow:hidden;
+}
+dialog[open]{display:flex;flex-direction:column}
+dialog:modal{overscroll-behavior:contain}
+dialog::backdrop{background:rgba(24,9,59,.62);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
+.dlg-h{
+  background:linear-gradient(135deg,var(--p-deep),var(--p));color:var(--w);
+  padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+.dlg-h h1{margin:0;font-size:17px;font-weight:900}
+.dlg-b{padding:18px 20px;overflow-y:auto;flex:1}
+.dlg-f{padding:14px 20px;border-top:1px solid var(--border);background:#FAF8FE;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+
+.doc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:12px}
+.doc-box{border:1px solid var(--border);border-radius:14px;padding:12px;background:#FCFAFF}
+.doc-box small{display:block;font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.doc-box b{font-size:13.5px;color:var(--p-deep);word-break:break-word}
+.doc-box img{width:100%;max-height:150px;object-fit:cover;border-radius:10px;margin-top:8px;border:1px solid var(--border)}
+
+.chat-feed{display:flex;flex-direction:column;gap:10px;max-height:360px;overflow-y:auto;padding:4px}
+.cmsg{max-width:78%;padding:10px 13px;border-radius:14px;font-size:13px;line-height:1.45}
+.cmsg.driver{align-self:flex-end;background:var(--p);color:var(--w)}
+.cmsg.passenger{align-self:flex-start;background:var(--v-soft);color:var(--ink)}
+.cmsg small{display:block;font-size:10.5px;opacity:.78;margin-top:4px}
+
+.toast{
+  position:fixed;right:22px;bottom:22px;z-index:4000;background:var(--p-deep);color:var(--w);
+  border:2px solid var(--y);border-radius:14px;padding:12px 16px;font-size:13px;font-weight:800;
+  box-shadow:var(--shadow-lg);
+}
+
+@media (max-width:960px){
+  #shell{flex-direction:column}
+  .side{width:100%;padding:12px 14px}
+  .side-nav{display:flex;gap:6px;overflow-x:auto}
+  .nav-btn{width:auto;white-space:nowrap;margin-bottom:0}
+  .side-foot{display:none}
+  .grid-2{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+
+<!-- 1. FLEET ADMIN SIGN-IN GATE -->
+<section id="auth-gate">
+  <form class="auth-card" id="admin-login-form">
+    <div class="brand-row">
+      <img src="/driver/fg-drivo-logo.png" alt="FG DRIVO Logo">
+      <div>
+        <h1>FG DRIVO <span>Admin</span></h1>
+        <small>Fleet Operations &amp; KYC Command Center</small>
+      </div>
+    </div>
+    <div class="fg">
+      <label for="op-name">Supervisor Name</label>
+      <input class="inp" id="op-name" type="text" value="Dindigul Fleet Ops" required>
+    </div>
+    <div class="fg">
+      <label for="op-pass">Admin Passcode</label>
+      <input class="inp" id="op-pass" type="password" placeholder="Enter Fleet Admin passcode" autocomplete="current-password" required>
+      <small id="pass-hint" style="display:block;margin-top:6px;color:var(--muted);font-size:11.5px"></small>
+    </div>
+    <div id="login-err" style="color:var(--red);font-size:12.5px;font-weight:800;min-height:18px;margin-bottom:10px"></div>
+    <button type="submit" class="btn" style="width:100%;height:46px">Sign In to Command Center</button>
+  </form>
+</section>
+
+<!-- 2. MAIN ADMIN DASHBOARD -->
+<div id="shell" class="hide">
+  <aside class="side">
+    <div class="side-brand">
+      <img src="/driver/fg-drivo-logo.png" alt="FG DRIVO">
+      <div>
+        <b>FG <span>DRIVO</span></b>
+        <small>Command Center v2</small>
+      </div>
+    </div>
+
+    <div class="side-nav" role="tablist" aria-label="Admin sections">
+      <button type="button" class="nav-btn on" data-tab="overview">Live Fleet &amp; Map <span class="nav-badge num" id="nb-online">0</span></button>
+      <button type="button" class="nav-btn" data-tab="kyc">KYC Verification <span class="nav-badge num" id="nb-kyc">0</span></button>
+      <button type="button" class="nav-btn" data-tab="rides">Rides &amp; Chat <span class="nav-badge num" id="nb-rides">0</span></button>
+      <button type="button" class="nav-btn" data-tab="push">SOS &amp; Push Alerts <span class="nav-badge alert num" id="nb-sos">0</span></button>
+    </div>
+
+    <div class="side-foot">
+      <div id="db-pill" style="margin-bottom:8px;font-weight:800">Storage: Checking...</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a href="/driver/" target="_blank" style="color:var(--y);font-weight:800;text-decoration:none">Driver App ↗</a>
+        <a href="/" target="_blank" style="color:#E0D7F7;font-weight:800;text-decoration:none">Customer App ↗</a>
+      </div>
+      <button type="button" class="btn soft sm" id="btn-logout" style="width:100%;margin-top:12px">Sign Out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h2 id="page-title">Live Fleet Operations</h2>
+        <small id="page-sub">Real-time Dindigul (TN 57) dispatch telemetry &amp; PostgreSQL sync</small>
+      </div>
+      <div class="top-actions">
+        <span class="live-pill"><i class="live-dot"></i><span id="sock-state">Socket Live</span></span>
+        <button type="button" class="btn soft sm" id="btn-refresh">Refresh Now</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- TAB 1: OVERVIEW & MAP -->
+      <section id="tab-overview">
+        <div class="kpis">
+          <div class="kpi"><small>Online Drivers</small><b class="num" id="k-online">0</b><span id="k-total-drv">0 registered</span></div>
+          <div class="kpi warn"><small>Pending KYC Queue</small><b class="num" id="k-kyc">0</b><span id="k-kyc-ok">0 approved</span></div>
+          <div class="kpi"><small>Live Active Rides</small><b class="num" id="k-live">0</b><span id="k-done">0 completed</span></div>
+          <div class="kpi"><small>Gross Revenue</small><b class="num" id="k-rev">₹0</b><span id="k-comm">10% Fee: ₹0</span></div>
+          <div class="kpi crit"><small>Open 112 SOS</small><b class="num" id="k-sos">0</b><span id="k-push">0 push devices</span></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-h">
+              <h3>Live Dindigul Fleet Map</h3>
+              <small style="color:var(--muted);font-weight:700">Green = Online · Gray = Offline · Red = SOS</small>
+            </div>
+            <div id="fleet-map"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-h">
+              <h3>Recent SOS &amp; Priority Actions</h3>
+              <button type="button" class="btn soft sm" onclick="switchTab('kyc')">Open KYC Queue</button>
+            </div>
+            <div id="priority-feed" style="display:flex;flex-direction:column;gap:10px"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: KYC VERIFICATION -->
+      <section id="tab-kyc" class="hide">
+        <div class="card">
+          <div class="card-h">
+            <div class="chips" id="kyc-filters">
+              <button type="button" class="chip on" data-f="all">All Partners</button>
+              <button type="button" class="chip" data-f="submitted">Pending Review</button>
+              <button type="button" class="chip" data-f="draft">Incomplete Draft</button>
+              <button type="button" class="chip" data-f="approved">Approved</button>
+              <button type="button" class="chip" data-f="rejected">Rejected</button>
+              <button type="button" class="chip" data-f="suspended">Suspended</button>
+            </div>
+            <input class="inp" id="kyc-search" type="search" placeholder="Search name, phone, plate..." style="width:240px;height:38px">
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="kyc-cap" class="table-wrapper">
+            <table>
+              <caption id="kyc-cap">Driver KYC registrations and verification statuses</caption>
+              <thead>
+                <tr>
+                  <th>Partner</th>
+                  <th>Mobile &amp; ID</th>
+                  <th>Vehicle &amp; City</th>
+                  <th>Sections</th>
+                  <th>KYC Status</th>
+                  <th>Duty</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="kyc-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: RIDES & CHAT -->
+      <section id="tab-rides" class="hide">
+        <div class="card">
+          <div class="card-h">
+            <div class="chips" id="ride-filters">
+              <button type="button" class="chip on" data-rf="all">All Rides</button>
+              <button type="button" class="chip" data-rf="live">Live / In Progress</button>
+              <button type="button" class="chip" data-rf="completed">Completed</button>
+              <button type="button" class="chip" data-rf="cancelled">Cancelled</button>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="rides-cap" class="table-wrapper">
+            <table>
+              <caption id="rides-cap">Live and completed fleet rides</caption>
+              <thead>
+                <tr>
+                  <th>Ride ID</th>
+                  <th>Passenger &amp; Route</th>
+                  <th>Assigned Driver</th>
+                  <th>Fare &amp; OTP</th>
+                  <th>Status</th>
+                  <th>Chat Audit</th>
+                </tr>
+              </thead>
+              <tbody id="rides-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SOS & PUSH CONSOLE -->
+      <section id="tab-push" class="hide">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-h">
+              <h3>Send Fleet / Passenger Push Broadcast</h3>
+              <span class="pill resolved" id="fcm-mode-badge">FCM Status</span>
+            </div>
+            <form id="push-broadcast-form">
+              <div class="fg">
+                <label for="pb-role">Target Audience</label>
+                <select class="inp" id="pb-role">
+                  <option value="driver">All Driver Partners</option>
+                  <option value="passenger">All Passengers</option>
+                  <option value="all">Entire Platform (Drivers + Passengers)</option>
+                </select>
+              </div>
+              <div class="fg">
+                <label for="pb-phone">Optional Specific Phone (leave blank to broadcast)</label>
+                <input class="inp" id="pb-phone" type="tel" placeholder="10-digit mobile number">
+              </div>
+              <div class="fg">
+                <label for="pb-title">Notification Title</label>
+                <input class="inp" id="pb-title" type="text" placeholder="e.g. Peak Incentive: ₹500 Bonus Tonight!" required>
+              </div>
+              <div class="fg">
+                <label for="pb-body">Notification Message</label>
+                <textarea class="inp" id="pb-body" placeholder="Complete 6 rides between 6 PM - 11 PM in Dindigul to unlock instant bonus." required></textarea>
+              </div>
+              <button type="submit" class="btn purple">Send Push Alert Now</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-h">
+              <h3>Emergency 112 SOS Queue</h3>
+            </div>
+            <div id="sos-list" style="display:flex;flex-direction:column;gap:10px"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <h3>Registered Push Notification Devices (FCM / Web / Capacitor)</h3>
+            <small id="dev-summary" style="color:var(--muted);font-weight:700"></small>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="dev-cap" class="table-wrapper">
+            <table>
+              <caption id="dev-cap">Registered mobile and web push device tokens</caption>
+              <thead>
+                <tr>
+                  <th>Role</th>
+                  <th>Phone / Target</th>
+                  <th>Platform</th>
+                  <th>Device</th>
+                  <th>Token Preview</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody id="dev-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- KYC INSPECTION MODAL (<dialog>) -->
+<dialog id="kyc-dlg" closedby="any" aria-labelledby="kyc-dlg-title">
+  <div class="dlg-h">
+    <h1 id="kyc-dlg-title">Partner KYC Dossier</h1>
+    <button type="button" class="btn soft sm" onclick="closeDlg('kyc-dlg')">Close</button>
+  </div>
+  <div class="dlg-b" id="kyc-dlg-body"></div>
+  <div class="dlg-f" id="kyc-dlg-foot"></div>
+</dialog>
+
+<!-- RIDE CHAT AUDIT MODAL (<dialog>) -->
+<dialog id="chat-dlg" closedby="any" aria-labelledby="chat-dlg-title">
+  <div class="dlg-h">
+    <h1 id="chat-dlg-title">Ride Chat Transcript</h1>
+    <button type="button" class="btn soft sm" onclick="closeDlg('chat-dlg')">Close</button>
+  </div>
+  <div class="dlg-b" id="chat-dlg-body"></div>
+</dialog>
+
+<div id="toast" class="toast hide" role="status" aria-live="polite"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+let ADMIN_TOKEN = sessionStorage.getItem('fg_admin_token') || '';
+let CURRENT_TAB = 'overview';
+let KYC_FILTER = 'all';
+let RIDE_FILTER = 'all';
+let DRIVERS_CACHE = [];
+let RIDES_CACHE = [];
+let MAP = null;
+let MARKERS = [];
+let REFRESH_TIMER = null;
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hide');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.add('hide'), 3200);
+}
+
+function closeDlg(id) {
+  const d = $(id);
+  if (d && d.open) d.close();
+}
+
+// Fallback light dismiss when dialog closedby is unsupported
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  const outside = (e, d) => {
+    const r = d.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  document.querySelectorAll('dialog[closedby="any"]').forEach((d) => {
+    let downOut = false;
+    d.addEventListener('pointerdown', (e) => { downOut = outside(e, d); });
+    d.addEventListener('pointerup', (e) => { if (downOut && outside(e, d)) d.close(); });
+  });
+}
+
+async function apiAdmin(path, method = 'GET', body = null) {
+  const res = await fetch('/api/admin' + path, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(ADMIN_TOKEN ? { Authorization: 'Bearer ' + ADMIN_TOKEN } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/login' && path !== '/auth-meta') {
+    signOut();
+    throw new Error(data.error || 'Session expired');
+  }
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+function signOut() {
+  ADMIN_TOKEN = '';
+  sessionStorage.removeItem('fg_admin_token');
+  clearInterval(REFRESH_TIMER);
+  $('shell').classList.add('hide');
+  $('auth-gate').classList.remove('hide');
+}
+
+// Auth metadata check
+apiAdmin('/auth-meta').then((meta) => {
+  if (meta.defaultPasscodeHint) {
+    $('pass-hint').textContent = 'Default demo passcode: ' + meta.defaultPasscodeHint;
+  } else {
+    $('pass-hint').textContent = 'Protected by custom ADMIN_PASSCODE environment key.';
+  }
+}).catch(() => {});
+
+$('admin-login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('login-err').textContent = '';
+  try {
+    const res = await apiAdmin('/login', 'POST', {
+      operatorName: $('op-name').value.trim(),
+      passcode: $('op-pass').value.trim(),
+    });
+    ADMIN_TOKEN = res.token;
+    sessionStorage.setItem('fg_admin_token', ADMIN_TOKEN);
+    bootDashboard();
+  } catch (err) {
+    $('login-err').textContent = err.message;
+  }
+});
+
+$('btn-logout').onclick = signOut;
+$('btn-refresh').onclick = () => refreshAll(true);
+
+function switchTab(tab) {
+  CURRENT_TAB = tab;
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  ['overview', 'kyc', 'rides', 'push'].forEach((t) => $('tab-' + t).classList.toggle('hide', t !== tab));
+  const titles = {
+    overview: ['Live Fleet Operations', 'Real-time Dindigul (TN 57) dispatch telemetry & PostgreSQL sync'],
+    kyc: ['Driver Partner KYC Verification', 'Inspect Aadhaar, Driving License, Vehicle RC & Payout UPI details'],
+    rides: ['Live & Completed Rides', 'Track fares, OTP verification, and passenger-driver chat logs'],
+    push: ['112 SOS & Push Notifications Console', 'Monitor emergency triggers, FCM v1 devices & fleet announcements'],
+  };
+  $('page-title').textContent = titles[tab][0];
+  $('page-sub').textContent = titles[tab][1];
+  if (tab === 'overview' && MAP) setTimeout(() => MAP.invalidateSize(), 120);
+}
+
+document.querySelectorAll('.nav-btn').forEach((b) => {
+  b.onclick = () => switchTab(b.dataset.tab);
+});
+
+document.querySelectorAll('#kyc-filters .chip').forEach((c) => {
+  c.onclick = () => {
+    KYC_FILTER = c.dataset.f;
+    document.querySelectorAll('#kyc-filters .chip').forEach((x) => x.classList.toggle('on', x === c));
+    loadDrivers();
+  };
+});
+$('kyc-search').addEventListener('input', () => loadDrivers());
+
+document.querySelectorAll('#ride-filters .chip').forEach((c) => {
+  c.onclick = () => {
+    RIDE_FILTER = c.dataset.rf;
+    document.querySelectorAll('#ride-filters .chip').forEach((x) => x.classList.toggle('on', x === c));
+    loadRides();
+  };
+});
+
+function initMap() {
+  if (MAP || typeof L === 'undefined') return;
+  MAP = L.map('fleet-map').setView([10.3673, 77.9803], 13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap',
+  }).addTo(MAP);
+}
+
+function updateMap(drivers, sosAlerts) {
+  if (!MAP || typeof L === 'undefined') return;
+  MARKERS.forEach((m) => MAP.removeLayer(m));
+  MARKERS = [];
+  drivers.forEach((d) => {
+    const lat = Number(d.coords?.lat);
+    const lng = Number(d.coords?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 5) return;
+    const color = d.isOnline ? '#159957' : '#685A85';
+    const marker = L.circleMarker([lat, lng], {
+      radius: 9,
+      fillColor: color,
+      color: '#FFFFFF',
+      weight: 2.5,
+      fillOpacity: 0.95,
+    }).addTo(MAP);
+    marker.bindPopup(
+      `<b>${esc(d.name)}</b><br>${esc(d.vehicle?.model || 'Cab')} · ${esc(d.vehicle?.licensePlate || '')}<br>Status: ${d.isOnline ? 'ONLINE' : 'OFFLINE'} · KYC: ${esc(d.kycStatus || 'approved')}`
+    );
+    MARKERS.push(marker);
+  });
+  (sosAlerts || []).forEach((s) => {
+    if (!Number.isFinite(Number(s.lat)) || !Number.isFinite(Number(s.lng))) return;
+    const m = L.circleMarker([Number(s.lat), Number(s.lng)], {
+      radius: 12,
+      fillColor: '#DF2638',
+      color: '#FFD83B',
+      weight: 3,
+      fillOpacity: 1,
+    }).addTo(MAP);
+    m.bindPopup(`<b>SOS ALERT: ${esc(s.actorName)}</b><br>${esc(s.note)}`);
+    MARKERS.push(m);
+  });
+}
+
+async function loadOverview() {
+  const ov = await apiAdmin('/overview');
+  const k = ov.kpis;
+  $('k-online').textContent = k.onlineDrivers;
+  $('k-total-drv').textContent = `${k.totalDrivers} partners · ${k.connectedSockets} live sockets`;
+  $('k-kyc').textContent = k.pendingKyc;
+  $('k-kyc-ok').textContent = `${k.approvedKyc} approved`;
+  $('k-live').textContent = k.liveRides;
+  $('k-done').textContent = `${k.completedRides} completed`;
+  $('k-rev').textContent = '₹' + Number(k.grossRevenue).toLocaleString('en-IN');
+  $('k-comm').textContent = '10% Platform Fee: ₹' + Number(k.platformCommission).toLocaleString('en-IN');
+  $('k-sos').textContent = k.openSosCount;
+  $('k-push').textContent = `${k.registeredPushDevices} registered devices`;
+
+  $('nb-online').textContent = k.onlineDrivers;
+  $('nb-kyc').textContent = k.pendingKyc;
+  $('nb-rides').textContent = k.liveRides;
+  $('nb-sos').textContent = k.openSosCount;
+  $('db-pill').textContent = ov.databaseConnected ? 'Storage: PostgreSQL Cloud' : 'Storage: Local Atomic JSON';
+
+  const pf = $('priority-feed');
+  const items = [];
+  ov.openSosAlerts.forEach((a) => {
+    items.push(`
+      <div style="border:1.5px solid #FAC7CD;background:var(--red-soft);border-radius:14px;padding:12px">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+          <b style="color:var(--red)">SOS · ${esc(a.actorName)} (${esc(a.actorType)})</b>
+          <button type="button" class="btn green sm" onclick="resolveSos('${esc(a.id)}')">Resolve</button>
+        </div>
+        <small style="display:block;color:var(--ink);margin-top:4px">${esc(a.note)} · +91 ${esc(a.actorPhone)}</small>
+      </div>
+    `);
+  });
+  const pendingDrivers = DRIVERS_CACHE.filter((d) => d.status === 'submitted' || d.status === 'draft');
+  pendingDrivers.slice(0, 4).forEach((d) => {
+    items.push(`
+      <div style="border:1px solid var(--border);background:#FAF8FE;border-radius:14px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <div>
+          <b>${esc(d.name)}</b> <span class="pill ${esc(d.status)}">${esc(d.status)}</span>
+          <small style="display:block;color:var(--muted);margin-top:3px">+91 ${esc(d.phone)} · ${esc(d.vehicleType)} (${esc(d.sectionsDoneCount)}/${d.sectionsTotal} KYC)</small>
+        </div>
+        <button type="button" class="btn purple sm" onclick="openKycModal('${esc(d.phone)}')">Review</button>
+      </div>
+    `);
+  });
+  pf.innerHTML = items.length ? items.join('') : '<div style="color:var(--muted);font-size:13px;padding:12px">All clear — no open SOS emergencies or pending KYC reviews.</div>';
+  updateMap(ov.driversOnlineSnapshot || [], ov.openSosAlerts || []);
+}
+
+async function loadDrivers() {
+  const q = encodeURIComponent($('kyc-search').value.trim());
+  const data = await apiAdmin(`/drivers?status=${encodeURIComponent(KYC_FILTER)}&q=${q}`);
+  DRIVERS_CACHE = data.drivers || [];
+  const tbody = $('kyc-tbody');
+  if (!DRIVERS_CACHE.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">No partner records match this filter.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = DRIVERS_CACHE.map((d) => `
+    <tr>
+      <th>${esc(d.name)}</th>
+      <td data-label="Mobile & ID">+91 ${esc(d.phone)}<br><small style="color:var(--muted)">${esc(d.driverId)}</small></td>
+      <td data-label="Vehicle & City">${esc(d.vehicleType)} · ${esc(d.vehicleNumber)}<br><small style="color:var(--muted)">${esc(d.city)}</small></td>
+      <td data-label="Sections" class="num">${d.sectionsDoneCount} / ${d.sectionsTotal}</td>
+      <td data-label="KYC Status"><span class="pill ${esc(d.status)}">${esc(d.status)}</span></td>
+      <td data-label="Duty"><span class="pill ${d.isOnline ? 'approved' : 'resolved'}">${d.isOnline ? 'Online' : 'Offline'}</span></td>
+      <td data-label="Actions">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn soft sm" onclick="openKycModal('${esc(d.phone)}')">Inspect KYC</button>
+          ${d.status !== 'approved' ? `<button type="button" class="btn green sm" onclick="decideKyc('${esc(d.phone)}','approved')">Approve</button>` : ''}
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+window.openKycModal = function(phone) {
+  const d = DRIVERS_CACHE.find((x) => x.phone === phone);
+  if (!d) return;
+  const det = d.details || {};
+  const photo = det.photo?.p || '';
+  const dlImg = det.dl?.front || det.dl?.p || '';
+  const idImg = det.id?.front || det.id?.p || '';
+  $('kyc-dlg-title').textContent = `KYC Dossier · ${d.name} (+91 ${d.phone})`;
+  $('kyc-dlg-body').innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+      <div>
+        <span class="pill ${esc(d.status)}">Status: ${esc(d.status)}</span>
+        <span class="pill resolved" style="margin-left:6px">${d.sectionsDoneCount}/${d.sectionsTotal} Sections Saved</span>
+      </div>
+      ${d.reviewNote ? `<small style="color:var(--red);font-weight:800">Note: ${esc(d.reviewNote)}</small>` : ''}
+    </div>
+    <div class="doc-grid">
+      <div class="doc-box"><small>Profile &amp; Gender / DOB</small><b>${esc(d.name)}</b><div style="font-size:12px;color:var(--muted);margin-top:4px">DOB: ${esc(det.prof?.dob || 'N/A')} · Gender: ${esc(det.prof?.gen || 'N/A')}</div>${photo ? `<img src="${esc(photo)}" alt="Driver selfie">` : ''}</div>
+      <div class="doc-box"><small>Aadhaar Verification</small><b>${esc(det.id?.aad || d.aadhaarMasked)}</b><div style="font-size:12px;color:var(--muted);margin-top:4px">PAN: ${esc(det.id?.pan || 'Optional / N/A')}</div>${idImg ? `<img src="${esc(idImg)}" alt="Aadhaar document">` : ''}</div>
+      <div class="doc-box"><small>Driving License</small><b>${esc(det.dl?.num || d.dlNumber)}</b><div style="font-size:12px;color:var(--muted);margin-top:4px">Expiry: ${esc(det.dl?.exp || d.dlExpiry || 'N/A')} · Badge: ${esc(det.dl?.badge || 'Commercial')}</div>${dlImg ? `<img src="${esc(dlImg)}" alt="Driving License">` : ''}</div>
+      <div class="doc-box"><small>Vehicle &amp; City Permit</small><b>${esc(d.vehicleType)} · ${esc(d.vehicleNumber)}</b><div style="font-size:12px;color:var(--muted);margin-top:4px">City: ${esc(d.city)} · Fleet: ${esc(d.vendor)}</div></div>
+      <div class="doc-box"><small>Residential Address</small><b>${esc(det.addr?.line || d.address || 'Pending')}</b><div style="font-size:12px;color:var(--muted);margin-top:4px">PIN: ${esc(det.addr?.pin || 'N/A')}</div></div>
+      <div class="doc-box"><small>Instant Payout Bank / UPI</small><b>${esc(det.bank?.upi || d.upiId || 'Not configured')}</b><div style="font-size:12px;color:var(--muted);margin-top:4px">Holder: ${esc(det.bank?.holder || d.name)}</div></div>
+    </div>
+    <div class="fg" style="margin-top:14px">
+      <label for="kyc-review-note">Reviewer Note (sent to partner if rejected or suspended)</label>
+      <input class="inp" id="kyc-review-note" type="text" value="${esc(d.reviewNote || '')}" placeholder="e.g. Driving license image blurry, please re-upload">
+    </div>
+  `;
+  $('kyc-dlg-foot').innerHTML = `
+    <button type="button" class="btn green" onclick="decideKyc('${esc(d.phone)}','approved',true)">Approve Partner</button>
+    <button type="button" class="btn ghost" onclick="decideKyc('${esc(d.phone)}','submitted',true)">Mark Pending</button>
+    <button type="button" class="btn red" onclick="decideKyc('${esc(d.phone)}','rejected',true)">Reject KYC</button>
+    <button type="button" class="btn red" style="background:#991B1B" onclick="decideKyc('${esc(d.phone)}','suspended',true)">Suspend Duty</button>
+  `;
+  $('kyc-dlg').showModal();
+};
+
+window.decideKyc = async function(phone, status, fromModal = false) {
+  const note = fromModal && $('kyc-review-note') ? $('kyc-review-note').value.trim() : '';
+  try {
+    await apiAdmin(`/drivers/${encodeURIComponent(phone)}/decision`, 'POST', { status, note });
+    toast(`Partner +91 ${phone} updated to ${status.toUpperCase()}`);
+    if (fromModal) closeDlg('kyc-dlg');
+    await refreshAll(false);
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+async function loadRides() {
+  const data = await apiAdmin(`/rides?status=${encodeURIComponent(RIDE_FILTER)}`);
+  RIDES_CACHE = data.rides || [];
+  const tbody = $('rides-tbody');
+  if (!RIDES_CACHE.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">No rides recorded for this filter.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = RIDES_CACHE.map((r) => {
+    const drvName = typeof r.driver === 'object' ? (r.driver?.name || 'Searching...') : (r.driver || 'Searching...');
+    const drvPlate = typeof r.driver === 'object' ? (r.driver?.vehicle?.licensePlate || '') : (r.vehicle || '');
+    const st = String(r.status || 'requested').toLowerCase();
+    const pillCls = st === 'completed' ? 'approved' : (st === 'cancelled' ? 'rejected' : 'submitted');
+    return `
+      <tr>
+        <th class="num">${esc(r.id)}</th>
+        <td data-label="Passenger & Route"><b>${esc(r.riderName || 'Passenger')}</b><br><small style="color:var(--muted)">${esc(r.pickup)} &rarr; ${esc(r.destination)}</small></td>
+        <td data-label="Driver">${esc(drvName)}<br><small style="color:var(--muted)">${esc(drvPlate)} · ${esc(r.category || r.vehicleType || '')}</small></td>
+        <td data-label="Fare & OTP" class="num"><b>₹${esc(r.fare || 0)}</b><br><small style="color:var(--muted)">OTP: ${esc(r.otp || 'N/A')}</small></td>
+        <td data-label="Status"><span class="pill ${pillCls}">${esc(r.status)}</span></td>
+        <td data-label="Chat"><button type="button" class="btn soft sm" onclick="openRideChat('${esc(r.id)}')">Chat (${r.chatCount || 0})</button></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+window.openRideChat = async function(rideId) {
+  const res = await apiAdmin(`/rides/${encodeURIComponent(rideId)}/chat`);
+  const msgs = res.messages || [];
+  $('chat-dlg-title').textContent = `Ride Chat Audit · ${rideId}`;
+  $('chat-dlg-body').innerHTML = msgs.length
+    ? `<div class="chat-feed">${msgs.map((m) => `
+        <div class="cmsg ${m.sender === 'driver' ? 'driver' : 'passenger'}">
+          <b>${esc(m.senderName)} (${esc(m.sender)})</b><br>${esc(m.text)}
+          <small>${new Date(m.createdAt).toLocaleTimeString()}</small>
+        </div>
+      `).join('')}</div>`
+    : '<p style="color:var(--muted);margin:8px 0">No chat messages exchanged during this ride.</p>';
+  $('chat-dlg').showModal();
+};
+
+async function loadPushAndSos() {
+  const [sosData, devData] = await Promise.all([apiAdmin('/sos'), apiAdmin('/devices')]);
+  const alerts = sosData.alerts || [];
+  $('sos-list').innerHTML = alerts.length ? alerts.map((a) => `
+    <div style="border:1px solid ${a.status === 'open' ? '#FAC7CD' : 'var(--border)'};background:${a.status === 'open' ? 'var(--red-soft)' : '#FAF8FE'};border-radius:14px;padding:12px">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+        <div>
+          <b>${esc(a.actorName)}</b> <span class="pill ${esc(a.status)}">${esc(a.status)}</span>
+          <small style="display:block;color:var(--muted);margin-top:4px">+91 ${esc(a.actorPhone)} · ${esc(a.note)}</small>
+        </div>
+        ${a.status === 'open' ? `<button type="button" class="btn green sm" onclick="resolveSos('${esc(a.id)}')">Mark Resolved</button>` : ''}
+      </div>
+    </div>
+  `).join('') : '<div style="color:var(--muted);font-size:13px">No 112 SOS alerts logged.</div>';
+
+  const ps = devData.pushStatus || {};
+  $('fcm-mode-badge').textContent = ps.fcmV1Configured ? 'FCM HTTP v1 Live' : (ps.legacyFcmConfigured ? 'FCM Legacy + Socket' : 'Socket + Local Push Active');
+  $('dev-summary').textContent = `Project: ${ps.fcmProjectId || 'fg-drivo'} · Drivers: ${ps.driverDevices || 0} · Passengers: ${ps.passengerDevices || 0}`;
+
+  const devs = devData.devices || [];
+  $('dev-tbody').innerHTML = devs.length ? devs.map((d) => `
+    <tr>
+      <th>${esc(d.role)}</th>
+      <td data-label="Phone">${esc(d.phone || d.targetId)}</td>
+      <td data-label="Platform">${esc(d.platform)}</td>
+      <td data-label="Device">${esc(d.deviceName)}</td>
+      <td data-label="Token"><code>${esc(d.tokenPreview)}</code></td>
+      <td data-label="Updated">${new Date(d.updatedAt).toLocaleTimeString()}</td>
+    </tr>
+  `).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px">No push device tokens registered yet. Sign into Customer or Driver app to register automatically.</td></tr>';
+}
+
+window.resolveSos = async function(id) {
+  await apiAdmin(`/sos/${encodeURIComponent(id)}/resolve`, 'POST', { note: 'Verified & cleared by Fleet Admin' });
+  toast('SOS alert resolved');
+  refreshAll(false);
+};
+
+$('push-broadcast-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiAdmin('/notifications/broadcast', 'POST', {
+      role: $('pb-role').value,
+      phone: $('pb-phone').value.trim(),
+      title: $('pb-title').value.trim(),
+      body: $('pb-body').value.trim(),
+    });
+    toast(`Broadcast queued (${res.matchedTokens} push token(s), mode: ${res.mode})`);
+    $('pb-title').value = '';
+    $('pb-body').value = '';
+    loadPushAndSos();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+async function refreshAll(showFeedback = false) {
+  try {
+    await loadDrivers();
+    await Promise.all([loadOverview(), loadRides(), loadPushAndSos()]);
+    if (showFeedback) toast('Fleet telemetry refreshed');
+  } catch (err) {
+    if (showFeedback) toast(err.message);
+  }
+}
+
+function connectAdminSocket() {
+  if (typeof io === 'undefined') return;
+  const sock = io({ transports: ['websocket', 'polling'], reconnection: true });
+  sock.on('connect', () => {
+    $('sock-state').textContent = 'Socket Live';
+    sock.emit('admin:subscribe');
+  });
+  sock.on('disconnect', () => {
+    $('sock-state').textContent = 'Reconnecting...';
+  });
+  sock.on('admin:fleet_updated', () => refreshAll(false));
+  sock.on('admin:sos_alert', (a) => {
+    toast(`URGENT 112 SOS from ${a?.actorName || 'User'}!`);
+    refreshAll(false);
+  });
+}
+
+function bootDashboard() {
+  $('auth-gate').classList.add('hide');
+  $('shell').classList.remove('hide');
+  initMap();
+  connectAdminSocket();
+  refreshAll(false);
+  clearInterval(REFRESH_TIMER);
+  REFRESH_TIMER = setInterval(() => refreshAll(false), 8000);
+}
+
+if (ADMIN_TOKEN) {
+  bootDashboard();
+}
+</script>
+</body>
+</html>

@@ -33,6 +33,8 @@ import driverRoutes from './routes/driver.js';
 import rideActionRoutes from './routes/rideAction.js';
 import notificationsRoutes from './routes/notifications.js';
 import routesRoutes from './routes/routes.js';
+import adminRoutes from './routes/admin.js';
+import { PushService } from './services/pushService.js';
 import { db } from './db.js';
 
 const app = express();
@@ -115,6 +117,7 @@ app.use('/api/drivers', driversRoutes);
 app.use('/api/driver', driverRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/routes', routesRoutes);
+app.use('/api/admin', adminRoutes);
 
 // 5. System Health Check
 app.get('/api/health', (req, res) => {
@@ -129,7 +132,7 @@ app.get('/api/health', (req, res) => {
       provider: db.isPostgresConnected ? 'PostgreSQL (Cloud Database)' : 'Local Atomic JSON Store',
       connected: db.isPostgresConnected,
       error: db.lastPostgresError || null,
-      tables: ['users', 'drivers', 'driver_registrations', 'rides', 'transactions'],
+      tables: ['users', 'drivers', 'driver_registrations', 'rides', 'transactions', 'device_tokens', 'ride_messages', 'sos_alerts'],
     },
     integrations: {
       driverKycStorage: db.isPostgresConnected ? 'PostgreSQL (driver_registrations)' : 'Local Atomic JSON Store',
@@ -138,6 +141,7 @@ app.get('/api/health', (req, res) => {
         : 'osrm_live_with_network_fallback',
       smsProvider: (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase(),
       smsLiveConfigured: Boolean(process.env.SMS_API_KEY),
+      pushNotifications: PushService.getStatus(),
     },
     socketConnectedClients: io ? io.engine.clientsCount : 0,
     timestamp: new Date().toISOString(),
@@ -150,13 +154,25 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// 6. Static Frontend Delivery (Production SPA Serving)
+// 6. Static Admin Portal & Frontend Delivery (Production SPA Serving)
+const adminSourcePath = path.resolve(__dirname, '../admin/index.html');
+const adminDistPath = path.join(distPath, 'admin/index.html');
+app.get(['/admin', '/admin/'], (req, res, next) => {
+  if (fs.existsSync(adminDistPath)) return res.sendFile(adminDistPath);
+  if (fs.existsSync(adminSourcePath)) return res.sendFile(adminSourcePath);
+  next();
+});
+
 if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));
 
   // SPA Route Fallback (Express 5 Compatible)
   app.use((req, res, next) => {
     if (req.method === 'GET' && !req.path.startsWith('/api') && !req.path.startsWith('/socket.io')) {
+      if (req.path.startsWith('/admin')) {
+        if (fs.existsSync(adminDistPath)) return res.sendFile(adminDistPath);
+        if (fs.existsSync(adminSourcePath)) return res.sendFile(adminSourcePath);
+      }
       if (req.path.startsWith('/driver')) {
         const driverIndexPath = path.join(distPath, 'driver/index.html');
         if (fs.existsSync(driverIndexPath)) {

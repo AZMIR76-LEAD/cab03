@@ -23,4 +23,17 @@ for (const file of FILES) {
     fs.copyFileSync(src, dest);
   }
 }
-console.log('[postbuild] Synced driver static assets to dist/driver');
+
+const adminSrc = path.join(rootDir, 'admin');
+const adminDist = path.join(rootDir, 'dist', 'admin');
+if (fs.existsSync(adminSrc)) {
+  fs.mkdirSync(adminDist, { recursive: true });
+  for (const file of fs.readdirSync(adminSrc)) {
+    const src = path.join(adminSrc, file);
+    const dest = path.join(adminDist, file);
+    if (fs.statSync(src).isFile()) {
+      fs.copyFileSync(src, dest);
+    }
+  }
+}
+console.log('[postbuild] Synced driver and admin static assets to dist');

@@ -48,6 +48,13 @@ class SocketClient {
       if (this.currentRideId) {
         this.subscribeToRide(this.currentRideId);
       }
+      try {
+        const storedUser = localStorage.getItem('fgdrivo_user');
+        if (storedUser) {
+          const parsed = JSON.parse(storedUser);
+          if (parsed?.phone) this.socket.emit('user:subscribe', { phone: parsed.phone });
+        }
+      } catch {}
     });
 
     this.socket.on('disconnect', (reason) => {
@@ -68,7 +75,9 @@ class SocketClient {
       'safety:sos_alert',
       'ride:cancelled',
       'ride:completed',
-      'ride:no_drivers_available'
+      'ride:no_drivers_available',
+      'ride:chat_message',
+      'push:notification'
     ];
     coreEvents.forEach((evt) => {
       this.socket.on(evt, (payload) => {
@@ -95,6 +104,18 @@ class SocketClient {
     }
     if (this.currentRideId === id) {
       this.currentRideId = null;
+    }
+  }
+
+  subscribeUser(phone) {
+    if (phone && this.socket && this.socket.connected) {
+      this.socket.emit('user:subscribe', { phone });
+    }
+  }
+
+  emitChatMessage(rideId, text, senderName = 'Passenger') {
+    if (rideId && text && this.socket && this.socket.connected) {
+      this.socket.emit('ride:chat_send', { rideId, sender: 'passenger', senderName, text });
     }
   }
 

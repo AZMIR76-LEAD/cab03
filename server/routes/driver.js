@@ -3,9 +3,10 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db.js';
 import { CITY_INFO, RIDE_STATUSES } from '../config/constants.js';
-import { emitRideEvent, emitDriverTelemetry } from '../services/socketService.js';
+import { emitRideEvent, emitDriverTelemetry, emitAdminEvent } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { SMSService } from '../services/smsService.js';
+import { PushService } from '../services/pushService.js';
 
 const router = Router();
 const driverOtpStore = new Map();
@@ -168,23 +169,27 @@ router.post('/:phone/reset', async (req, res) => {
 
 router.post('/:phone/location', async (req, res) => {
   const { lat, lng, online, name, vt, vn } = req.body;
+  const cleanPh = (req.params.phone || '').replace(/\D/g, '').slice(-10);
+  const existing = cleanPh ? await db.getDriverRegistration(cleanPh) : null;
+  const isKycBlocked = existing && (existing.status === 'rejected' || existing.status === 'suspended');
+
   if (lat && lng) {
     driverOnlineState.coords = { lat, lng };
   }
   if (online !== undefined) {
-    driverOnlineState.isOnline = Boolean(online);
+    const requestedOnline = Boolean(online);
+    driverOnlineState.isOnline = isKycBlocked ? false : requestedOnline;
     const drivers = db.get('drivers') || [];
-    const cleanPh = (req.params.phone || '').replace(/\D/g, '').slice(-10);
     const driverId = cleanPh ? `DRV-${cleanPh.slice(-4)}` : 'DRV-5007';
     const dIdx = drivers.findIndex(
       (d) => (cleanPh && (d.phone || '').replace(/\D/g, '').includes(cleanPh)) || d.id === driverId
     );
-    const existing = cleanPh ? await db.getDriverRegistration(cleanPh) : null;
     const rawVt = vt || existing?.D?.city?.vt || '';
     const normVt = String(rawVt).toLowerCase() === 'all' ? 'all' : rawVt;
 
     if (dIdx >= 0) {
-      drivers[dIdx].isOnline = Boolean(online);
+      drivers[dIdx].isOnline = isKycBlocked ? false : requestedOnline;
+      if (isKycBlocked) drivers[dIdx].kycStatus = existing.status;
       if (lat && lng) drivers[dIdx].coords = { lat, lng };
       if (name) drivers[dIdx].name = name;
       if (normVt) {
@@ -195,7 +200,7 @@ router.post('/:phone/location', async (req, res) => {
         };
       }
       db.set('drivers', drivers);
-    } else if (Boolean(online)) {
+    } else if (requestedOnline && !isKycBlocked) {
       drivers.push({
         id: driverId,
         name: name || existing?.D?.prof?.name || 'Driver Partner',
@@ -209,12 +214,28 @@ router.post('/:phone/location', async (req, res) => {
           licensePlate: vn || existing?.D?.city?.vn || 'TN 57 AZ 4821',
         },
         coords: lat && lng ? { lat, lng } : { lat: 10.3673, lng: 77.9803 },
+        kycStatus: existing?.status || 'approved',
         isOnline: true,
       });
       db.set('drivers', drivers);
     }
+    if (isKycBlocked && requestedOnline) {
+      return res.status(403).json({
+        success: false,
+        kycBlocked: true,
+        status: existing.status,
+        reviewNote: existing.reviewNote || 'Partner account suspended or KYC rejected by Fleet Admin.',
+        isOnline: false,
+      });
+    }
+    emitAdminEvent('admin:fleet_updated', { type: 'driver_location', phone: cleanPh, isOnline: requestedOnline });
   }
-  res.json({ success: true, isOnline: driverOnlineState.isOnline });
+  res.json({
+    success: true,
+    isOnline: driverOnlineState.isOnline,
+    kycStatus: existing?.status || 'approved',
+    reviewNote: existing?.reviewNote || '',
+  });
 });
 
 router.get('/:phone/ride', async (req, res) => {
@@ -296,10 +317,30 @@ router.get('/:phone/ride', async (req, res) => {
   res.json({ success: true, ride: null });
 });
 
-router.post('/:phone/sos', (req, res) => {
-  const { lat, lng } = req.body;
+router.post('/:phone/sos', async (req, res) => {
+  const { lat, lng, rideId, name } = req.body || {};
+  const cleanPhone = db.normalizePhone10(req.params.phone);
+  const reg = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
+  const driverName = name || reg?.D?.prof?.name || `Driver ${cleanPhone.slice(-4) || ''}`;
+  const savedAlert = await db.addSosAlert({
+    actorType: 'driver',
+    actorPhone: cleanPhone || req.params.phone,
+    actorName: driverName,
+    rideId: rideId || null,
+    lat: lat || 10.3673,
+    lng: lng || 77.9803,
+    note: `Driver Partner 112 Emergency SOS (${req.params.phone})`,
+  });
   console.log(`[SOS Emergency Alert] Driver ${req.params.phone} triggered emergency SOS at [${lat}, ${lng}]`);
-  res.json({ success: true, alertId: `SOS-${Date.now()}`, message: 'Emergency alert dispatched to 112 nationwide network' });
+  emitAdminEvent('admin:sos_alert', savedAlert);
+  PushService.send({
+    role: 'admin',
+    category: 'sos',
+    title: `DRIVER SOS · ${driverName}`,
+    body: `Phone: +91 ${cleanPhone || req.params.phone} (${lat || 10.3673}, ${lng || 77.9803})`,
+    data: { alertId: savedAlert.id, phone: cleanPhone },
+  }).catch(() => {});
+  res.json({ success: true, alertId: savedAlert.id, alert: savedAlert, message: 'Emergency alert dispatched to 112 nationwide network' });
 });
 
 router.get('/:phone/feedback', (req, res) => {

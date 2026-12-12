@@ -2,6 +2,8 @@
 // Pure Full-Screen Android Application (No Desktop Frames / No Web Bezels)
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { RideXAPI } from './services/api';
+import { socketService } from './services/socket';
 import {
   ALL_MOBILE_SCREENS,
   Screen01Splash,
@@ -115,6 +117,7 @@ export default function App() {
   const [currentMobileScreen, setCurrentMobileScreen] = useState(initialScreen);
   const [selectedVehicle, setSelectedVehicle] = useState('sedan');
   const [historyStack, setHistoryStack] = useState([initialScreen]);
+  const [pushBanner, setPushBanner] = useState(null);
   const historyStackRef = useRef([initialScreen]);
 
   historyStackRef.current = historyStack;
@@ -218,6 +221,50 @@ export default function App() {
     };
   }, [handleBack, handleNavigate, currentMobileScreen]);
 
+  // Real-time Push Notification Relay & Device Registration
+  useEffect(() => {
+    socketService.connect();
+
+    const registerCustomerPush = () => {
+      try {
+        const stored = localStorage.getItem('fgdrivo_user');
+        const user = stored ? JSON.parse(stored) : {};
+        const phone = user?.phone || '';
+        if (phone) socketService.subscribeUser(phone);
+
+        let token = localStorage.getItem('fg_cust_push_token');
+        if (!token) {
+          token = `web_usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          localStorage.setItem('fg_cust_push_token', token);
+        }
+        RideXAPI.registerPushDevice({
+          role: 'passenger',
+          phone,
+          targetId: user?.id || phone || 'passenger',
+          token,
+          platform: window.Capacitor?.isNativePlatform?.() ? 'android' : 'web',
+          deviceName: navigator.userAgent?.includes('Android') ? 'Android Passenger App' : 'Web Passenger Client',
+        }).catch(() => {});
+      } catch {}
+    };
+
+    registerCustomerPush();
+    const unbindPush = socketService.on('push:notification', (payload) => {
+      if (!payload || (payload.role && payload.role !== 'passenger' && payload.role !== 'all')) return;
+      setPushBanner(payload);
+      setTimeout(() => setPushBanner(null), 5200);
+      try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification(payload.title || 'FG DRIVO', { body: payload.body || '' });
+        }
+      } catch {}
+    });
+
+    return () => {
+      unbindPush();
+    };
+  }, [currentMobileScreen]);
+
   // Native Android Status Bar Coloring
   useEffect(() => {
     try {
@@ -296,6 +343,28 @@ export default function App() {
     <div className="fg-drivo-app-wrapper">
       {/* Native Edge-to-Edge Android Screen Container */}
       <div className="fg-drivo-android-viewport">
+        {pushBanner && (
+          <div
+            onClick={() => setPushBanner(null)}
+            style={{
+              position: 'absolute',
+              top: 'calc(10px + env(safe-area-inset-top, 0px))',
+              left: '12px',
+              right: '12px',
+              zIndex: 9999,
+              backgroundColor: '#241052',
+              color: '#FFFFFF',
+              borderRadius: '16px',
+              padding: '12px 14px',
+              border: '1.5px solid #F5C400',
+              boxShadow: '0 14px 30px rgba(24,9,59,0.35)',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ fontSize: '12.5px', fontWeight: 900, color: '#FFD83B' }}>{pushBanner.title}</div>
+            <div style={{ fontSize: '12px', opacity: 0.92, marginTop: '2px' }}>{pushBanner.body}</div>
+          </div>
+        )}
         <ErrorBoundary onReset={() => handleNavigate('s07_home')}>
           {renderMobileScreen()}
         </ErrorBoundary>

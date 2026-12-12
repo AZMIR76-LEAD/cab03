@@ -159,9 +159,20 @@ export const RideXAPI = {
     method: 'POST',
   }),
 
-  // Notifications
+  // Notifications & Push
   getNotifications: () => request('/notifications'),
   markNotificationsRead: () => request('/notifications/mark-read', {
     method: 'POST',
+  }),
+  registerPushDevice: (payload) => request('/notifications/register-device', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+
+  // Real-time Two-Way Ride Chat
+  getRideChat: (rideId) => request(`/ride/${encodeURIComponent(rideId)}/chat`),
+  sendRideChat: (rideId, payload) => request(`/ride/${encodeURIComponent(rideId)}/chat`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
   }),
 };

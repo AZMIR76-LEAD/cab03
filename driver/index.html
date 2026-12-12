@@ -716,6 +716,55 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   border-radius:14px;padding:12px 14px;font-size:13px;font-weight:800;
   box-shadow:var(--shadow-lg);text-align:center;animation:slideUp .2s ease;
 }
+#push-ban{
+  position:absolute;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;z-index:3100;
+  background:linear-gradient(135deg,var(--p-deep),var(--p));color:var(--w);
+  border:1.5px solid var(--y);border-radius:16px;padding:12px 14px;box-shadow:var(--shadow-lg);
+  cursor:pointer;animation:slideUp .2s ease;
+}
+#push-ban b{display:block;font-size:13px;color:var(--y-bright)}
+#push-ban small{display:block;font-size:12px;opacity:.92;margin-top:2px}
+#chatv{
+  position:absolute;inset:0;z-index:2400;background:var(--bg);width:100%;height:100%;
+  display:flex;flex-direction:column;animation:slideUp .22s ease;
+}
+#chatv .ch{
+  background:linear-gradient(145deg,var(--p-deep),var(--p) 70%,var(--v));color:var(--w);
+  padding:calc(14px + env(safe-area-inset-top)) 14px 14px;display:flex;align-items:center;gap:10px;
+}
+#chatv .cchips{
+  display:flex;gap:8px;overflow-x:auto;padding:10px 12px;background:var(--w);border-bottom:1px solid var(--border);flex:none;
+}
+#chatv .cchips button{
+  white-space:nowrap;border:1px solid var(--border);background:var(--v-soft);color:var(--p);
+  border-radius:99px;padding:7px 12px;font-size:12px;font-weight:800;cursor:pointer;
+}
+#chatv .cfeed{
+  flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;
+}
+#chatv .cbub{
+  max-width:78%;padding:10px 13px;border-radius:16px;font-size:13.5px;line-height:1.4;font-weight:600;
+}
+#chatv .cbub.drv{
+  align-self:flex-end;background:var(--p);color:var(--w);border-bottom-right-radius:4px;
+}
+#chatv .cbub.pax{
+  align-self:flex-start;background:var(--w);color:var(--ink);border:1px solid var(--border);border-bottom-left-radius:4px;
+}
+#chatv .cbub small{display:block;font-size:10px;opacity:.75;margin-top:4px}
+#chatv .cfoot{
+  display:flex;gap:8px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));
+  background:var(--w);border-top:1px solid var(--border);align-items:center;flex:none;
+}
+#chatv .cfoot input{
+  flex:1;height:42px;border-radius:99px;border:1.5px solid var(--border);background:#FAF8FE;
+  padding:0 14px;font-size:13.5px;font-weight:600;color:var(--ink);
+}
+.chat-bdg{
+  position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;border-radius:99px;
+  background:var(--red);color:var(--w);font-size:10.5px;font-weight:900;
+  display:flex;align-items:center;justify-content:center;padding:0 4px;
+}
 </style>
 </head>
 <body>
@@ -1793,6 +1842,7 @@ function afterOtp(){
   S.sub = 1;
   finalizeToCockpit();
   pushLoc();
+  registerDriverPush();
 }
 
 /* ---------- 5. COCKPIT DASHBOARD ---------- */
@@ -1810,6 +1860,8 @@ function enter(){
   mapInit();
   mapMove();
   loadRt();
+  getDriverSocket();
+  registerDriverPush();
   clearInterval(S.rtp);
   S.rtp = setInterval(loadRt, 30000);
   setTimeout(function(){ if(MP) MP.invalidateSize(); }, 250);
@@ -2026,7 +2078,14 @@ function pushLoc(){
       name:(S.me&&S.me.n)||"Driver Partner",
       vt:activeVtFilter(),
       vn:(S.me&&S.me.vn)||"TN 57 AZ 4821"
-    },function(){});
+    },function(res){
+      if(res && res.kycBlocked){
+        S.st = res.status || "suspended";
+        lset("status", S.st);
+        if(S.on){ S.on=false; clearInterval(S.pl); txt(); hot(false); }
+        toast(res.reviewNote || "Account suspended or KYC rejected by Fleet Admin.");
+      }
+    });
     mapMove();
   }
 }
@@ -2078,21 +2137,103 @@ function pollOnce(){
 }
 function startPoll(){ clearInterval(S.pl); pollOnce(); S.pl=setInterval(pollOnce,2000); }
 
+function showPushBanner(p){
+  if(!p) return;
+  if($("push-ban")) $("push-ban").remove();
+  $("app").insertAdjacentHTML("beforeend",
+    '<div id="push-ban" role="status"><b>'+esc(p.title||"FG DRIVO Alert")+'</b><small>'+esc(p.body||"")+'</small></div>'
+  );
+  $("push-ban").onclick=function(){ this.remove(); };
+  clearTimeout(showPushBanner._t);
+  showPushBanner._t=setTimeout(function(){ if($("push-ban")) $("push-ban").remove(); },5500);
+  try{
+    if("Notification" in window && Notification.permission==="granted"){
+      new Notification(p.title||"FG DRIVO Driver",{body:p.body||""});
+    }
+  }catch(e){}
+}
+
+function registerDriverPush(){
+  var dPh = S.ph || (S.me && S.me.phone);
+  if(!dPh || registerDriverPush._done===dPh) return;
+  registerDriverPush._done = dPh;
+  var saveToken = function(tok, plat){
+    api("POST","/api/notifications/register-device",{
+      role:"driver",
+      phone:dPh,
+      targetId:"DRV-"+dPh.slice(-4),
+      token:tok,
+      platform:plat,
+      deviceName:(navigator.userAgent||"").indexOf("Android")>-1 ? "Android Driver APK" : "Driver Web Cockpit"
+    },function(){});
+  };
+  try{
+    var capPush = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PushNotifications;
+    if(capPush && capPush.requestPermissions){
+      capPush.requestPermissions().then(function(r){
+        if(r && r.receive==="granted"){
+          capPush.register();
+          capPush.addListener("registration", function(t){ if(t&&t.value) saveToken(t.value,"android_fcm"); });
+          capPush.addListener("pushNotificationReceived", function(n){
+            showPushBanner({title:n.title||"FG DRIVO",body:n.body||""});
+          });
+        }
+      }).catch(function(){});
+    }
+  }catch(e){}
+  var localTok = "";
+  try{
+    localTok = localStorage.getItem("fg_drv_push_tok");
+    if(!localTok){ localTok="web_drv_"+Date.now()+"_"+Math.random().toString(36).slice(2,8); localStorage.setItem("fg_drv_push_tok",localTok); }
+  }catch(e){ localTok="web_drv_"+dPh; }
+  saveToken(localTok, (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ? "android_socket" : "web");
+  try{
+    if("Notification" in window && Notification.permission==="default"){
+      Notification.requestPermission().catch(function(){});
+    }
+  }catch(e){}
+}
+
 var socket=null;
 function getDriverSocket(){
   if(socket) return socket;
   if(typeof io!=="undefined"){
     var base = getBackendBase();
     socket = base ? io(base,{transports:["websocket","polling"],reconnection:true}) : io({transports:["websocket","polling"],reconnection:true});
-    socket.on("connect",function(){ if(S.on) registerWithDispatch(); });
+    socket.on("connect",function(){
+      registerWithDispatch();
+      if(S.rid) socket.emit("ride:subscribe", S.rid);
+    });
     socket.on("ride:offer_broadcast", acceptIncomingOffer);
+    socket.on("ride:chat_message", function(msg){
+      if(!msg || (S.rid && msg.rideId && msg.rideId!==S.rid)) return;
+      appendDriverChatMsg(msg);
+    });
+    socket.on("push:notification", function(p){
+      if(!p || (p.role && p.role!=="driver" && p.role!=="all")) return;
+      showPushBanner(p);
+      unlockAudio(); beep();
+    });
+    socket.on("driver:kyc_updated", function(k){
+      if(!k) return;
+      S.st = k.status || S.st;
+      lset("status", S.st);
+      if(k.status==="rejected" || k.status==="suspended"){
+        if(S.on) online(false);
+        showPushBanner({title:"KYC Status: "+String(k.status).toUpperCase(), body:k.reviewNote||"Please inspect your KYC Hub."});
+      } else if(k.status==="approved"){
+        showPushBanner({title:"KYC Approved!", body:"Your partner account is verified. Tap GO ONLINE to drive."});
+      }
+      prof();
+    });
     socket.on("ride:cancelled", function(data){
       if(S.rid && (data&& (data.rideId===S.rid || data.id===S.rid))){
         clearInterval(S.tm); clearInterval(S.waitInt);
         sheet(""); ringStop();
         if($("otpv")) $("otpv").remove();
+        if($("chatv")) $("chatv").remove();
         nclose();
-        S.trip=null; S.offer=null; S.r=null; S.rid=null;
+        S.trip=null; S.offer=null; S.r=null; S.rid=null; S.chatMsgs=[]; S.chatUnread=0;
         toast(t("Ride has been cancelled by passenger."));
         online(true);
       }
@@ -2112,7 +2253,7 @@ function registerWithDispatch(){
       vehicleNumber:(S.me&&S.me.vn)||"TN 57 AZ 4821",
       rating:4.8,
       coords:S.loc||{lat:10.3673,lng:77.9803},
-      isOnline:true
+      isOnline:!!S.on
     });
   }
 }
@@ -2174,6 +2315,9 @@ function showOfferSheet(){
     var curOffer = S.offer ? S.offer.slice() : null;
     S.offer = null;
     if(curOffer) S.r = curOffer;
+    S.chatMsgs = []; S.chatUnread = 0;
+    var sk = getDriverSocket();
+    if(sk && sk.connected && curRid) sk.emit("ride:subscribe", curRid);
     var dPh = S.ph || (S.me&&S.me.phone) || "9876543210";
     api("POST","/api/ride/"+curRid+"/accept",{
       ph:dPh,
@@ -2241,8 +2385,9 @@ function trip(step){
       '<span style="color:var(--p);font-weight:900">'+inr(r[3])+' &middot; &#9733; 4.9</span>'+
     '</div>'+
     '<div class="btns">'+
-      '<button type="button" class="btn soft" id="nv" style="flex:0 0 112px">&#128506; '+t("Route")+'</button>'+
-      '<button type="button" class="btn soft" id="cl" style="flex:0 0 64px">&#128222;</button>'+
+      '<button type="button" class="btn soft" id="nv" style="flex:0 0 92px">&#128506; '+t("Route")+'</button>'+
+      '<button type="button" class="btn soft" id="chbtn" style="flex:0 0 54px;position:relative" aria-label="Chat with Passenger">&#128172;'+(S.chatUnread?'<span class="chat-bdg">'+S.chatUnread+'</span>':'')+'</button>'+
+      '<button type="button" class="btn soft" id="cl" style="flex:0 0 54px">&#128222;</button>'+
       '<button type="button" class="btn" id="nx">'+esc(lbl[1])+'</button>'+
     '</div>'
   );
@@ -2258,8 +2403,89 @@ function trip(step){
   }
 
   $("nv").onclick = function(){ navGo(step===3); };
+  $("chbtn").onclick = openTripChat;
   $("cl").onclick = callCust;
   $("nx").onclick = function(){ trip(step===0 ? 1 : (step===1 ? 2 : 4)); };
+}
+
+/* ---------- Live Driver <-> Passenger Two-Way Chat (#chatv) ---------- */
+function appendDriverChatMsg(msg){
+  if(!msg || !msg.text) return;
+  S.chatMsgs = S.chatMsgs || [];
+  if(S.chatMsgs.some(function(m){ return m.id===msg.id; })) return;
+  S.chatMsgs.push(msg);
+  if($("chat-feed")){
+    renderChatFeed();
+  } else if(msg.sender!=="driver"){
+    S.chatUnread = (S.chatUnread||0) + 1;
+    if($("chbtn")){
+      var b = $("chbtn").querySelector(".chat-bdg");
+      if(b) b.textContent = S.chatUnread;
+      else $("chbtn").insertAdjacentHTML("beforeend", '<span class="chat-bdg">'+S.chatUnread+'</span>');
+    }
+    showPushBanner({title:(msg.senderName||S.rn||"Passenger"), body:msg.text});
+  }
+}
+
+function renderChatFeed(){
+  var feed = $("chat-feed"); if(!feed) return;
+  var msgs = S.chatMsgs || [];
+  if(!msgs.length){
+    feed.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12.5px;margin-top:24px">Send a quick update to '+esc(S.rn||"Passenger")+'.</div>';
+    return;
+  }
+  feed.innerHTML = msgs.map(function(m){
+    var isDrv = m.sender==="driver";
+    var tm = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}) : "Now";
+    return '<div class="cbub '+(isDrv?'drv':'pax')+'">'+esc(m.text)+'<small>'+esc(tm)+'</small></div>';
+  }).join("");
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function openTripChat(){
+  if(!S.rid) return toast(t("No active ride selected"));
+  S.chatUnread = 0;
+  if($("chbtn")){ var b=$("chbtn").querySelector(".chat-bdg"); if(b) b.remove(); }
+  if($("chatv")) $("chatv").remove();
+  var chips = ["I am at pickup gate", "Arriving in 2 minutes", "Please confirm landmark", "AC is on, comfortable ride"];
+  $("app").insertAdjacentHTML("beforeend",
+    '<div id="chatv">'+
+      '<div class="ch">'+
+        '<button type="button" class="ic-btn" id="cback">&larr;</button>'+
+        '<div style="flex:1;min-width:0"><b style="display:block;font-size:16px">'+esc(S.rn||"Passenger")+'</b><small style="opacity:.84;font-size:11.5px">Live Two-Way Trip Chat &middot; '+esc(S.rid)+'</small></div>'+
+        '<button type="button" class="ic-btn" id="ccall">&#128222;</button>'+
+      '</div>'+
+      '<div class="cchips">'+chips.map(function(c){return '<button type="button" data-c="'+esc(c)+'">'+esc(c)+'</button>'}).join("")+'</div>'+
+      '<div class="cfeed" id="chat-feed"></div>'+
+      '<div class="cfoot"><input id="cinput" type="text" placeholder="Message passenger..."><button type="button" class="btn" id="csend" style="width:auto;padding:0 16px;min-height:42px;border-radius:99px">Send</button></div>'+
+    '</div>'
+  );
+  renderChatFeed();
+  var sk = getDriverSocket();
+  if(sk && sk.connected) sk.emit("ride:subscribe", S.rid);
+  api("GET","/api/ride/"+encodeURIComponent(S.rid)+"/chat",null,function(res){
+    if(res && Array.isArray(res.messages)){
+      S.chatMsgs = res.messages;
+      renderChatFeed();
+    }
+  });
+  function sendTxt(txtVal){
+    var v = String(txtVal || $("cinput").value || "").trim();
+    if(!v) return;
+    if(!txtVal) $("cinput").value = "";
+    api("POST","/api/ride/"+encodeURIComponent(S.rid)+"/chat",{
+      sender:"driver",
+      senderName:(S.me&&S.me.n)||"Driver Partner",
+      text:v
+    },function(res){
+      if(res && res.message) appendDriverChatMsg(res.message);
+    });
+  }
+  $("cback").onclick = function(){ if($("chatv")) $("chatv").remove(); };
+  $("ccall").onclick = callCust;
+  $("csend").onclick = function(){ sendTxt(); };
+  $("cinput").onkeydown = function(e){ if(e.key==="Enter") sendTxt(); };
+  qa("#chatv .cchips button").forEach(function(bt){ bt.onclick=function(){ sendTxt(bt.dataset.c); }; });
 }
 
 /* ---------- Customer 4-Digit Start OTP Screen (#otpv) ---------- */
@@ -2648,7 +2874,19 @@ $("dwp").onclick = function(e){
   else if(k==="sup") $("q-sup").click();
   else if(k==="set") promptServerUrl();
   else if(k==="out") $("out").click();
-  else if(k==="noti") openModal("Partner Alerts",'<div class="li"><span>&#128176; Monday Bank Payouts<small>Direct NEFT/UPI settlement active</small></span></div><div class="li"><span>&#127919; Peak Zone Bonus<small>Extra incentives around Dindigul Bus Stand 7-10 AM</small></span></div>');
+  else if(k==="noti"){
+    openModal("Partner Alerts", '<div style="color:var(--muted);font-size:13px">Loading alerts...</div>');
+    api("GET","/api/notifications?role=driver&phone="+encodeURIComponent(S.ph||""),null,function(res){
+      var list = (res && res.notifications) || [];
+      if(!list.length){
+        $("mob").innerHTML = '<div class="li"><span>&#128176; Monday Bank Payouts<small>Direct NEFT/UPI settlement active</small></span></div><div class="li"><span>&#127919; Peak Zone Bonus<small>Extra incentives around Dindigul Bus Stand 7-10 AM</small></span></div>';
+        return;
+      }
+      $("mob").innerHTML = list.slice(0,12).map(function(n){
+        return '<div class="li"><span><b>'+esc(n.title)+'</b><small>'+esc(n.desc||n.time||"")+'</small></span></div>';
+      }).join("");
+    });
+  }
   else if(k==="faq") openModal("Partner FAQs",'<div class="li"><span>How do I start getting rides?<small>Tap GO ONLINE on the Home cockpit &amp; choose ride types.</small></span></div><div class="li"><span>Where do I edit KYC or Bank UPI?<small>Open Profile &rarr; Documents &amp; KYC Vault &rarr; Open Hub.</small></span></div>');
 };
 

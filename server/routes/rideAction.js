@@ -2,8 +2,9 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { RIDE_STATUSES } from '../config/constants.js';
-import { emitRideEvent, emitDriverTelemetry } from '../services/socketService.js';
+import { emitRideEvent, emitDriverTelemetry, emitAdminEvent, getIO } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
+import { PushService } from '../services/pushService.js';
 
 const router = Router();
 
@@ -69,6 +70,15 @@ router.post('/:rideId/accept', (req, res) => {
     });
     emitRideEvent(activeRide.id, 'ride:updated', activeRide);
     emitDriverTelemetry(activeRide.id, activeRide.telematics);
+    emitAdminEvent('admin:fleet_updated', { type: 'ride_accepted', rideId: activeRide.id });
+    PushService.send({
+      role: 'passenger',
+      phone: activeRide.riderPhone || '',
+      category: 'ride',
+      title: `${realDriver.name} accepted your ride`,
+      body: `${realDriver.vehicle.model} (${realDriver.vehicle.licensePlate}) is arriving in ~2 mins.`,
+      data: { rideId: activeRide.id, status: activeRide.status },
+    }).catch(() => {});
   }
 
   res.json({ ok: 1, success: true, status: 'accepted', rideId, ride: activeRide });
@@ -112,6 +122,15 @@ router.post('/:rideId/arrived', (req, res) => {
       ride: activeRide,
     });
     emitRideEvent(activeRide.id, 'ride:updated', activeRide);
+    emitAdminEvent('admin:fleet_updated', { type: 'driver_arrived', rideId: activeRide.id });
+    PushService.send({
+      role: 'passenger',
+      phone: activeRide.riderPhone || '',
+      category: 'ride',
+      title: 'Driver has arrived at pickup',
+      body: `Share your 4-digit trip OTP (${activeRide.otp || '4819'}) to begin your trip.`,
+      data: { rideId: activeRide.id, status: activeRide.status },
+    }).catch(() => {});
   }
   res.json({ ok: 1, success: true, status: 'arrived', rideId });
 });
@@ -135,6 +154,15 @@ router.post('/:rideId/start', (req, res) => {
         ride: activeRide,
       });
       emitRideEvent(activeRide.id, 'ride:updated', activeRide);
+      emitAdminEvent('admin:fleet_updated', { type: 'ride_started', rideId: activeRide.id });
+      PushService.send({
+        role: 'passenger',
+        phone: activeRide.riderPhone || '',
+        category: 'ride',
+        title: 'Trip started',
+        body: `Heading to ${activeRide.destination}. Have a safe ride with FG DRIVO.`,
+        data: { rideId: activeRide.id, status: activeRide.status },
+      }).catch(() => {});
     }
     return res.json({ ok: 1, success: true, status: 'in_progress', rideId });
   }
@@ -157,6 +185,15 @@ router.post('/:rideId/complete', (req, res) => {
       ride: activeRide,
     });
     emitRideEvent(activeRide.id, 'ride:completed', activeRide);
+    emitAdminEvent('admin:fleet_updated', { type: 'ride_completed', rideId: activeRide.id });
+    PushService.send({
+      role: 'passenger',
+      phone: activeRide.riderPhone || '',
+      category: 'ride',
+      title: 'Trip completed',
+      body: `Total fare ₹${activeRide.fare}. Thank you for riding with FG DRIVO!`,
+      data: { rideId: activeRide.id, status: activeRide.status },
+    }).catch(() => {});
   }
   res.json({ ok: 1, success: true, status: 'completed', rideId });
 });
@@ -189,6 +226,59 @@ router.post('/:rideId/call', (req, res) => {
   const activeRide = db.getActiveRide(rideId);
   const riderPhone = activeRide?.riderPhone || '+91 98765 11223';
   res.json({ ok: 1, success: true, customerPhone: riderPhone, maskedNumber: '+91 451 240 9988' });
+});
+
+// Real-time two-way ride chat (Passenger <-> Driver)
+router.get('/:rideId/chat', (req, res) => {
+  const { rideId } = req.params;
+  const messages = db.getRideMessages(rideId);
+  res.json({ success: true, rideId, messages });
+});
+
+router.post('/:rideId/chat', async (req, res) => {
+  const { rideId } = req.params;
+  const { sender = 'passenger', senderName, text } = req.body || {};
+  const cleanText = String(text || '').trim();
+  if (!cleanText) {
+    return res.status(400).json({ success: false, error: 'Message text is required' });
+  }
+  const normalizedSender = sender === 'driver' ? 'driver' : 'passenger';
+  const activeRide = db.getActiveRide(rideId);
+  const resolvedName =
+    senderName ||
+    (normalizedSender === 'driver' ? activeRide?.driver?.name || 'Driver Partner' : activeRide?.riderName || 'Passenger');
+
+  const msg = await db.addRideMessage({
+    rideId,
+    sender: normalizedSender,
+    senderName: resolvedName,
+    text: cleanText,
+  });
+
+  const io = getIO();
+  if (io) {
+    io.to(`ride:${rideId}`).emit('ride:chat_message', msg);
+    if (normalizedSender === 'passenger' && activeRide?.driver?.phone) {
+      const driverPh = db.normalizePhone10(activeRide.driver.phone);
+      if (driverPh) io.to(`driver:${driverPh}`).emit('ride:chat_message', msg);
+    }
+    if (normalizedSender === 'driver' && activeRide?.riderPhone) {
+      const riderPh = db.normalizePhone10(activeRide.riderPhone);
+      if (riderPh) io.to(`user:${riderPh}`).emit('ride:chat_message', msg);
+    }
+  }
+
+  PushService.send({
+    role: normalizedSender === 'passenger' ? 'driver' : 'passenger',
+    phone: normalizedSender === 'passenger' ? (activeRide?.driver?.phone || '') : (activeRide?.riderPhone || ''),
+    category: 'chat',
+    title: `${resolvedName} sent a message`,
+    body: cleanText.slice(0, 120),
+    data: { rideId, messageId: msg.id, sender: normalizedSender },
+    persistInbox: false,
+  }).catch(() => {});
+
+  res.status(201).json({ success: true, message: msg });
 });
 
 export default router;

@@ -1,7 +1,8 @@
 // FG DRIVO Safety Shield & 24x7 Emergency SOS Controller
 import { db } from '../db.js';
 import { ApiError } from '../middleware/errorHandler.js';
-import { emitRideEvent } from '../services/socketService.js';
+import { emitRideEvent, emitAdminEvent } from '../services/socketService.js';
+import { PushService } from '../services/pushService.js';
 
 export class SafetyController {
   static getEmergencyContacts(req, res) {
@@ -49,13 +50,24 @@ export class SafetyController {
     });
   }
 
-  static triggerSos(req, res) {
+  static async triggerSos(req, res) {
     const activeRide = db.get('activeRide');
+    const currentUser = (await db.getUserFromReq(req)) || db.get('user');
     const contacts = db.get('emergencyContacts') || [];
 
+    const savedAlert = await db.addSosAlert({
+      actorType: 'passenger',
+      actorPhone: currentUser?.phone || '',
+      actorName: currentUser?.name || 'Passenger',
+      rideId: activeRide ? activeRide.id : null,
+      lat: activeRide?.telematics?.driverCoords?.lat || activeRide?.pickupCoords?.lat || 10.3673,
+      lng: activeRide?.telematics?.driverCoords?.lng || activeRide?.pickupCoords?.lng || 77.9803,
+      note: activeRide ? `Passenger SOS during ride ${activeRide.id}` : 'Passenger 112 Safety Trigger',
+    });
+
     const alertPayload = {
-      id: 'SOS-' + Date.now(),
-      timestamp: new Date().toISOString(),
+      id: savedAlert.id,
+      timestamp: savedAlert.createdAt,
       status: 'EMERGENCY_DISPATCH_TRIGGERED',
       rideId: activeRide ? activeRide.id : 'PATROL_STANDBY',
       location: activeRide ? activeRide.pickup : 'Current User GPS Coordinates (Dindigul Zone)',
@@ -71,6 +83,14 @@ export class SafetyController {
 
     // Broadcast emergency signal over WebSocket
     emitRideEvent(activeRide ? activeRide.id : null, 'safety:sos_alert', alertPayload);
+    emitAdminEvent('admin:sos_alert', savedAlert);
+    PushService.send({
+      role: 'admin',
+      category: 'sos',
+      title: `SOS Alert · ${savedAlert.actorName}`,
+      body: `${alertPayload.location} (${alertPayload.rideId})`,
+      data: { alertId: savedAlert.id, rideId: savedAlert.rideId || '' },
+    }).catch(() => {});
 
     return res.json({
       success: true,

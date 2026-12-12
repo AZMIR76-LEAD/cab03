@@ -31,13 +31,41 @@ export function initSocketServer(httpServer) {
       }
     });
 
+    socket.on('admin:subscribe', () => {
+      socket.join('admins');
+    });
+
+    socket.on('user:subscribe', (payload) => {
+      const cleanPhone = db.normalizePhone10(typeof payload === 'string' ? payload : payload?.phone);
+      if (cleanPhone) socket.join(`user:${cleanPhone}`);
+    });
+
+    socket.on('ride:chat_send', async (data) => {
+      const rideId = data?.rideId;
+      const text = (data?.text || '').trim();
+      if (!rideId || !text) return;
+      const sender = data?.sender === 'driver' ? 'driver' : 'passenger';
+      const msg = await db.addRideMessage({
+        rideId,
+        sender,
+        senderName: data?.senderName,
+        text,
+      });
+      if (msg) {
+        ioInstance.to(`ride:${rideId}`).emit('ride:chat_message', msg);
+      }
+    });
+
     // Driver companion registration
-    socket.on('driver:register', (data) => {
+    socket.on('driver:register', async (data) => {
       socket.join('drivers');
       socket.driverData = data;
       const drivers = db.get('drivers') || [];
       const cleanPhone = (data?.phone || '').replace(/\D/g, '').slice(-10);
+      if (cleanPhone) socket.join(`driver:${cleanPhone}`);
       const driverId = data?.driverId || `DRV-${cleanPhone.slice(-4) || '8821'}`;
+      const kyc = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
+      const isKycBlocked = kyc && (kyc.status === 'rejected' || kyc.status === 'suspended');
 
       const driverProfile = {
         id: driverId,
@@ -52,7 +80,8 @@ export function initSocketServer(httpServer) {
           licensePlate: data?.vehicleNumber || 'TN 57',
         },
         coords: data?.coords || { lat: 10.3673, lng: 77.9803 },
-        isOnline: true,
+        kycStatus: kyc?.status || 'approved',
+        isOnline: !isKycBlocked,
         socketId: socket.id,
       };
 
@@ -63,6 +92,15 @@ export function initSocketServer(httpServer) {
         drivers.push(driverProfile);
       }
       db.set('drivers', drivers);
+      if (isKycBlocked) {
+        socket.emit('driver:kyc_updated', {
+          phone: cleanPhone,
+          status: kyc.status,
+          reviewNote: kyc.reviewNote || '',
+        });
+      } else {
+        ioInstance.to('admins').emit('admin:fleet_updated', { type: 'driver_online', driverId, phone: cleanPhone });
+      }
       console.log(`\x1b[32m[Socket.IO]\x1b[0m Driver ${driverProfile.name} (${driverProfile.vehicle.model} • ${driverProfile.vehicle.licensePlate}) registered in dispatch pool.`);
     });
 
@@ -110,6 +148,11 @@ export function initSocketServer(httpServer) {
 
 export function getIO() {
   return ioInstance;
+}
+
+export function emitAdminEvent(eventName, data) {
+  if (!ioInstance) return;
+  ioInstance.to('admins').emit(eventName, data);
 }
 
 export function emitRideEvent(rideId, eventName, data) {
