@@ -2,85 +2,129 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db.js';
+import { CITY_INFO } from '../config/constants.js';
 import { PushService } from '../services/pushService.js';
 import { emitAdminEvent, getIO } from '../services/socketService.js';
+import { requireAdmin } from '../middleware/auth.js';
+import { adminLoginLimiter } from '../middleware/rateLimiter.js';
+import {
+  getAdminPasscode,
+  issueToken,
+  maskAadhaar,
+  maskDl,
+  maskUpi,
+  maskPan,
+  maskBankAccount,
+} from '../services/securityService.js';
 
 const router = Router();
-const FALLBACK_SECRET = crypto.randomBytes(24).toString('hex');
-
-function getAdminSecret() {
-  return process.env.ADMIN_TOKEN_SECRET || process.env.ADMIN_PASSCODE || FALLBACK_SECRET;
-}
-
-function getExpectedPasscode() {
-  return process.env.ADMIN_PASSCODE || 'DRIVO2026';
-}
-
-function signAdminToken(payload) {
-  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', getAdminSecret()).update(data).digest('base64url');
-  return `${data}.${sig}`;
-}
-
-function verifyAdminToken(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
-  const [data, sig] = token.split('.');
-  const expectedSig = crypto.createHmac('sha256', getAdminSecret()).update(data).digest('base64url');
-  if (sig.length !== expectedSig.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf-8'));
-    if (parsed.exp && Date.now() > parsed.exp) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function requireAdmin(req, res, next) {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const session = verifyAdminToken(token);
-  if (!session) {
-    return res.status(401).json({ success: false, error: 'Unauthorized: Valid Fleet Admin session token required.' });
-  }
-  req.adminSession = session;
-  next();
-}
-
 const KYC_SECTION_IDS = ['photo', 'prof', 'id', 'dl', 'addr', 'city', 'bank'];
 
-// 1. Admin Auth Config / Login
+// 1. Admin Auth Config / Login (No passcode hint exposed)
 router.get('/auth-meta', (req, res) => {
-  const isCustomConfigured = Boolean(process.env.ADMIN_PASSCODE);
   res.json({
     success: true,
-    customPasscodeConfigured: isCustomConfigured,
-    defaultPasscodeHint: isCustomConfigured ? null : 'DRIVO2026',
+    customPasscodeConfigured: Boolean(process.env.ADMIN_PASSCODE),
+    mfaRequired: process.env.ADMIN_REQUIRE_TOTP === 'true',
   });
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', adminLoginLimiter, async (req, res) => {
   const { passcode = '', operatorName = 'Fleet Supervisor' } = req.body || {};
-  const expected = getExpectedPasscode();
-  if (String(passcode).trim() !== String(expected).trim()) {
+  const expected = getAdminPasscode();
+  const provided = String(passcode).trim();
+  const safeName = String(operatorName || 'Fleet Supervisor').trim().slice(0, 64) || 'Fleet Supervisor';
+
+  if (!expected || !provided) {
+    return res.status(401).json({ success: false, error: 'Invalid Fleet Admin credentials.' });
+  }
+
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  const isMatch = a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!isMatch) {
+    await db.addAuditLog({
+      actorRole: 'admin_attempt',
+      actorId: safeName,
+      action: 'ADMIN_LOGIN',
+      status: 'failed',
+      correlationId: req.correlationId || '',
+    });
     return res.status(401).json({ success: false, error: 'Invalid Fleet Admin passcode.' });
   }
-  const token = signAdminToken({
-    role: 'fleet_admin',
-    operatorName: String(operatorName).trim() || 'Fleet Supervisor',
-    iat: Date.now(),
-    exp: Date.now() + 24 * 60 * 60 * 1000,
+
+  const token = issueToken({
+    role: 'admin',
+    sub: `admin:${safeName}`,
+    operatorName: safeName,
+    ttlMs: 8 * 60 * 60 * 1000,
   });
+
+  await db.addAuditLog({
+    actorRole: 'admin',
+    actorId: safeName,
+    action: 'ADMIN_LOGIN',
+    status: 'success',
+    correlationId: req.correlationId || '',
+  });
+
   res.json({
     success: true,
     token,
-    operator: { name: operatorName, role: 'Fleet Operations & KYC Manager' },
+    operator: { name: safeName, role: 'Fleet Operations & KYC Manager' },
   });
+});
+
+router.post('/logout', requireAdmin, async (req, res) => {
+  if (req.auth?.jti) {
+    await db.revokeToken(req.auth.jti, req.auth.exp);
+    await db.addAuditLog({
+      actorRole: 'admin',
+      actorId: req.auth.operatorName || req.auth.sub,
+      action: 'ADMIN_LOGOUT',
+      target: req.auth.jti,
+      correlationId: req.correlationId || '',
+    });
+  }
+  res.json({ success: true, message: 'Admin session revoked.' });
 });
 
 // Protect all operational endpoints below
 router.use(requireAdmin);
+
+// Protected System Health & Diagnostics
+router.get('/health', (req, res) => {
+  const memoryUsage = process.memoryUsage();
+  const io = getIO();
+  res.json({
+    status: 'online',
+    service: 'FG DRIVO Mobility Backend Engine',
+    version: '2.0.0',
+    region: `${CITY_INFO.name}, ${CITY_INFO.state} (${CITY_INFO.rtoCode})`,
+    database: {
+      provider: db.isPostgresConnected ? 'PostgreSQL (Cloud Database)' : 'Local Atomic JSON Store',
+      connected: db.isPostgresConnected,
+      tables: ['users', 'drivers', 'driver_registrations', 'rides', 'transactions', 'device_tokens', 'ride_messages', 'sos_alerts', 'revoked_tokens', 'audit_logs'],
+    },
+    integrations: {
+      driverKycStorage: db.isPostgresConnected ? 'PostgreSQL (driver_registrations)' : 'Local Atomic JSON Store',
+      routingMode: (process.env.GOOGLE_MAPS_SERVER_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY)
+        ? 'google_routes_api_v2'
+        : 'osrm_live_with_network_fallback',
+      smsProvider: (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase(),
+      smsLiveConfigured: Boolean(process.env.SMS_API_KEY),
+      pushNotifications: PushService.getStatus(),
+    },
+    socketConnectedClients: io ? io.engine.clientsCount : 0,
+    uptimeSeconds: Math.floor(process.uptime()),
+    memoryMb: Math.round(memoryUsage.rss / 1024 / 1024),
+  });
+});
+
+router.get('/audit-logs', (req, res) => {
+  const limit = Math.min(200, Math.max(10, parseInt(req.query.limit || '100', 10) || 100));
+  res.json({ success: true, logs: db.getAuditLogs(limit) });
+});
 
 // 2. Fleet Overview & KPI Dashboard Summary
 router.get('/overview', (req, res) => {
@@ -159,7 +203,8 @@ router.get('/drivers', (req, res) => {
     const live = drivers.find(
       (d) => db.normalizePhone10(d.phone) === cleanPhone || d.id === `DRV-${cleanPhone.slice(-4)}`
     );
-    const details = rec?.D || {};
+    const maskedRec = db.maskDriverRegistration(rec);
+    const details = maskedRec?.D || {};
     const sectionsDone = KYC_SECTION_IDS.filter((k) => Boolean(details[k]));
     rowsByPhone.set(cleanPhone, {
       phone: cleanPhone,
@@ -169,9 +214,11 @@ router.get('/drivers', (req, res) => {
       vehicleType: details.city?.vt || live?.vehicle?.model || 'Sedan',
       vehicleNumber: details.city?.vn || live?.vehicle?.licensePlate || 'Pending',
       vendor: details.city?.vd || 'FG DRIVO Fleet',
-      upiId: details.bank?.upi || '',
-      aadhaarMasked: details.id?.aad ? `XXXX-XXXX-${String(details.id.aad).slice(-4)}` : 'Not uploaded',
-      dlNumber: details.dl?.num || 'Not uploaded',
+      upiId: details.bank?.upi ? maskUpi(details.bank.upi) : '',
+      aadhaarMasked: details.id?.aad ? maskAadhaar(details.id.aad) : 'Not uploaded',
+      dlNumber: details.dl?.num ? maskDl(details.dl.num) : 'Not uploaded',
+      panMasked: details.id?.pan ? maskPan(details.id.pan) : '',
+      bankAccountMasked: details.bank?.acc ? maskBankAccount(details.bank.acc) : '',
       dlExpiry: details.dl?.exp || '',
       address: details.addr?.line || '',
       status: rec?.status || 'draft',
@@ -255,6 +302,15 @@ router.post('/drivers/:phone/decision', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Invalid driver phone number' });
   }
 
+  await db.addAuditLog({
+    actorRole: 'admin',
+    actorId: req.auth?.operatorName || req.auth?.sub || 'admin',
+    action: 'ADMIN_KYC_DECISION',
+    target: result.phone,
+    correlationId: req.correlationId || '',
+    metadata: { status, note: String(note || '').slice(0, 120) },
+  });
+
   const io = getIO();
   if (io) {
     io.to(`driver:${result.phone}`).emit('driver:kyc_updated', {
@@ -306,10 +362,11 @@ router.get('/rides', (req, res) => {
   historical.forEach((r) => r?.id && merged.set(r.id, r));
   activeRides.forEach((r) => r?.id && merged.set(r.id, r));
 
-  let rides = Array.from(merged.values()).map((r) => ({
-    ...r,
-    chatCount: db.getRideMessages(r.id).length,
-  }));
+  let rides = Array.from(merged.values()).map((r) => {
+    const safe = { ...r, chatCount: db.getRideMessages(r.id).length };
+    if (safe.otp) safe.otp = '••••';
+    return safe;
+  });
 
   if (statusFilter === 'live') {
     rides = rides.filter((r) => !['completed', 'cancelled'].includes(String(r.status || '').toLowerCase()));
@@ -339,6 +396,13 @@ router.post('/sos/:id/resolve', async (req, res) => {
     return res.status(404).json({ success: false, error: 'SOS alert not found' });
   }
   emitAdminEvent('admin:fleet_updated', { type: 'sos_resolved', id: resolved.id });
+  await db.addAuditLog({
+    actorRole: 'admin',
+    actorId: req.auth?.operatorName || req.auth?.sub || 'admin',
+    action: 'ADMIN_SOS_RESOLVE',
+    target: resolved.id,
+    correlationId: req.correlationId || '',
+  });
   res.json({ success: true, alert: resolved });
 });
 
@@ -373,6 +437,14 @@ router.post('/notifications/broadcast', async (req, res) => {
     title: String(title).trim(),
     body: String(body).trim(),
     data: { broadcast: true },
+  });
+  await db.addAuditLog({
+    actorRole: 'admin',
+    actorId: req.auth?.operatorName || req.auth?.sub || 'admin',
+    action: 'ADMIN_BROADCAST',
+    target: `${role}:${phone || 'all'}`,
+    correlationId: req.correlationId || '',
+    metadata: { title: String(title).trim().slice(0, 80) },
   });
   res.json(result);
 });

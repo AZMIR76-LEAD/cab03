@@ -435,8 +435,9 @@ export function Screen03Login({ onNavigate }) {
   const [serverBaseLabel, setServerBaseLabel] = useState(() => getServerBase() || (typeof window !== 'undefined' ? window.location.origin : ''));
 
   const handleConfigureServer = () => {
-    const cur = getServerBase() || (typeof window !== 'undefined' ? window.location.origin : 'http://10.19.111.166:5000');
-    const next = typeof window !== 'undefined' ? window.prompt('FG DRIVO Backend Server URL:\n(Change if your computer Wi-Fi IP changes)', cur) : null;
+    if (!import.meta.env?.DEV) return;
+    const cur = getServerBase() || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:5000');
+    const next = typeof window !== 'undefined' ? window.prompt('FG DRIVO Dev Server URL:', cur) : null;
     if (next && next.trim()) {
       const cleaned = next.trim().replace(/\/+$/, '');
       try {
@@ -451,67 +452,48 @@ export function Screen03Login({ onNavigate }) {
     setSocialError('');
     setSocialPhone('');
 
-    let oauthProfile = null;
-    if (!Capacitor.isNativePlatform()) {
-      try {
-        const authPromise = provider === 'google'
-          ? FirebaseAuthService.signInWithGoogle()
-          : FirebaseAuthService.signInWithApple();
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('OAuth popup timed out')), 5000));
-        oauthProfile = await Promise.race([authPromise, timeoutPromise]);
-      } catch (err) {
-        console.warn(`[Firebase ${provider} Auth] OAuth prompt notice:`, err.code || err.message);
-        if (err.code === 'auth/popup-closed-by-user') {
-          setSocialBtnLoading(null);
-          return;
-        }
-      }
-    }
+    try {
+      const authPromise = provider === 'google'
+        ? FirebaseAuthService.signInWithGoogle()
+        : FirebaseAuthService.signInWithApple();
+      const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('OAuth verification timed out')), 10000));
+      const oauthProfile = await Promise.race([authPromise, timeoutPromise]);
 
-    if (oauthProfile && oauthProfile.email) {
+      if (!oauthProfile || !oauthProfile.email || !oauthProfile.idToken) {
+        throw new Error('Verified identity token not received from provider.');
+      }
+
       setIsOAuthVerified(true);
       const resolvedName = oauthProfile.name || (provider === 'google' ? 'Google User' : 'Apple User');
       setSocialName(resolvedName);
       setSocialEmail(oauthProfile.email);
       setSocialAvatar(oauthProfile.photoUrl || '');
 
-      // Check if user already exists in backend with mobile number linked
-      try {
-        const socialRes = await RideXAPI.socialLogin({
-          email: oauthProfile.email,
-          name: resolvedName,
-          provider,
-          avatar: oauthProfile.photoUrl,
-        });
+      const socialRes = await RideXAPI.socialLogin({
+        idToken: oauthProfile.idToken,
+        name: resolvedName,
+        provider,
+        avatar: oauthProfile.photoUrl,
+      });
 
-        if (socialRes && socialRes.isPhoneLinked && socialRes.token && socialRes.user) {
-          saveStoredUser(socialRes.user);
-          try {
-            localStorage.setItem('fg_auth_token', socialRes.token);
-          } catch (e) {}
-          setSocialBtnLoading(null);
-          onNavigate('s07_home');
-          return;
-        }
-      } catch (e) {
-        console.warn('[Social Auth] Backend verification error:', e.message);
+      if (socialRes && socialRes.isPhoneLinked && socialRes.token && socialRes.user) {
+        saveStoredUser(socialRes.user);
+        try {
+          if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_auth_token', socialRes.token);
+          localStorage.setItem('fg_auth_token', socialRes.token);
+        } catch (e) {}
+        setSocialBtnLoading(null);
+        onNavigate('s07_home');
+        return;
       }
 
       setSocialBtnLoading(null);
       setSocialModal(provider);
-    } else {
-      // Fallback to in-app Google / Apple verification modal
-      setIsOAuthVerified(false);
-      setSocialAvatar('');
-      if (provider === 'google') {
-        setSocialName(name && name.trim() ? name.trim() : 'Google User');
-        setSocialEmail(email && email.trim() ? email.trim() : 'passenger.google@gmail.com');
-      } else {
-        setSocialName(name && name.trim() ? name.trim() : 'Apple User');
-        setSocialEmail(email && email.trim() ? email.trim() : 'passenger.apple@privaterelay.appleid.com');
-      }
+    } catch (err) {
       setSocialBtnLoading(null);
-      setSocialModal(provider);
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        setAuthError(err?.message || 'Social sign-in could not be verified. Please sign in with your mobile OTP.');
+      }
     }
   };
 
@@ -528,35 +510,22 @@ export function Screen03Login({ onNavigate }) {
     setSocialLoading(true);
 
     try {
-      // 1. Strict check in database
-      const checkRes = await RideXAPI.checkPhone(cleanPhone).catch(() => null);
+      const checkRes = await RideXAPI.checkPhone(cleanPhone);
       const mode = checkRes && checkRes.exists ? 'login' : 'signup';
 
       GLOBAL_USER_PHONE = cleanPhone;
       GLOBAL_USER_NAME = socialName || (socialModal === 'google' ? 'Google Passenger' : 'Apple Passenger');
       GLOBAL_USER_EMAIL = socialEmail;
       GLOBAL_AUTH_MODE = mode;
-      GLOBAL_LATEST_OTP = '529481';
+      GLOBAL_LATEST_OTP = '';
 
-      // 2. Dispatch OTP to the mandatory mobile number
-      const res = await RideXAPI.sendOtp({ phone: cleanPhone, email: socialEmail, mode });
-      if (res && (res.code || res.demoCode)) {
-        GLOBAL_LATEST_OTP = res.code || res.demoCode;
-      }
-
+      await RideXAPI.sendOtp({ phone: cleanPhone, email: socialEmail, mode });
       setSocialLoading(false);
       setSocialModal(null);
       onNavigate('s04_otp');
     } catch (err) {
       setSocialLoading(false);
-      if (err && err.status && err.status >= 400 && err.status < 500) {
-        setSocialError(err.message || 'Verification request failed. Please check phone number and try again.');
-        return;
-      }
-      // Network/server unreachable fallback -> proceed to OTP screen with demo code 529481
-      GLOBAL_LATEST_OTP = '529481';
-      setSocialModal(null);
-      onNavigate('s04_otp');
+      setSocialError(err?.message || 'Unable to send verification OTP. Please check your connection and try again.');
     }
   };
 
@@ -578,7 +547,7 @@ export function Screen03Login({ onNavigate }) {
       GLOBAL_USER_PHONE = '';
       GLOBAL_USER_EMAIL = cleanEmail;
       GLOBAL_AUTH_MODE = authMode;
-      GLOBAL_LATEST_OTP = '529481';
+      GLOBAL_LATEST_OTP = '';
       if (name && name.trim()) {
         GLOBAL_USER_NAME = name.trim();
       }
@@ -602,20 +571,12 @@ export function Screen03Login({ onNavigate }) {
           }
         }
 
-        const res = await RideXAPI.sendOtp({ email: cleanEmail, mode: authMode });
-        if (res && (res.code || res.demoCode)) {
-          GLOBAL_LATEST_OTP = res.code || res.demoCode;
-        }
+        await RideXAPI.sendOtp({ email: cleanEmail, mode: authMode });
         setIsSubmitting(false);
         onNavigate('s04_otp');
       } catch (err) {
         setIsSubmitting(false);
-        if (err && err.status && err.status >= 400 && err.status < 500) {
-          setAuthError(err.message || 'Verification request failed. Please check details and try again.');
-          return;
-        }
-        GLOBAL_LATEST_OTP = '529481';
-        onNavigate('s04_otp');
+        setAuthError(err?.message || 'Unable to send email OTP. Please try again.');
       }
       return;
     }
@@ -630,7 +591,7 @@ export function Screen03Login({ onNavigate }) {
     const cleanPhone = `${countryCode} ${rawNumber}`;
     GLOBAL_USER_PHONE = cleanPhone;
     GLOBAL_AUTH_MODE = authMode;
-    GLOBAL_LATEST_OTP = '529481';
+    GLOBAL_LATEST_OTP = '';
 
     if (name && name.trim()) {
       GLOBAL_USER_NAME = name.trim();
@@ -644,9 +605,6 @@ export function Screen03Login({ onNavigate }) {
 
     setIsSubmitting(true);
     try {
-      // 1. Database verification:
-      // - In Sign Up: Same mobile number cannot be registered twice.
-      // - In Log In: Number MUST be registered already, otherwise prompt Sign Up.
       const checkRes = await RideXAPI.checkPhone(cleanPhone);
       if (checkRes) {
         if (authMode === 'signup' && checkRes.exists) {
@@ -661,22 +619,12 @@ export function Screen03Login({ onNavigate }) {
         }
       }
 
-      // 2. Dispatch OTP from backend with mode
-      const res = await RideXAPI.sendOtp({ phone: cleanPhone, mode: authMode });
-      if (res && (res.code || res.demoCode)) {
-        GLOBAL_LATEST_OTP = res.code || res.demoCode;
-      }
+      await RideXAPI.sendOtp({ phone: cleanPhone, mode: authMode });
       setIsSubmitting(false);
       onNavigate('s04_otp');
     } catch (err) {
       setIsSubmitting(false);
-      if (err && err.status && err.status >= 400 && err.status < 500) {
-        setAuthError(err.message || 'Verification request failed. Please check details and try again.');
-        return;
-      }
-      // Network/server unreachable fallback -> allow user to proceed to OTP screen with demo code 529481
-      GLOBAL_LATEST_OTP = '529481';
-      onNavigate('s04_otp');
+      setAuthError(err?.message || 'Unable to dispatch OTP. Please check your connection and try again.');
     }
   };
 
@@ -1433,15 +1381,17 @@ export function Screen03Login({ onNavigate }) {
           Privacy Policy
         </span>.
       </p>
-      <div style={{ textAlign: 'center', paddingBottom: '8px' }}>
-        <button
-          type="button"
-          onClick={handleConfigureServer}
-          style={{ background: 'none', border: 'none', color: '#64748B', fontSize: '11px', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
-        >
-          ⚙ Server: {serverBaseLabel}
-        </button>
-      </div>
+      {import.meta.env?.DEV && (
+        <div style={{ textAlign: 'center', paddingBottom: '8px' }}>
+          <button
+            type="button"
+            onClick={handleConfigureServer}
+            style={{ background: 'none', border: 'none', color: '#64748B', fontSize: '11px', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
+          >
+            ⚙ Server: {serverBaseLabel}
+          </button>
+        </div>
+      )}
 
       {/* ----------------- BOTTOM WAVE ACCENTS ----------------- */}
       <div style={{ width: '100%', height: '34px', position: 'relative', overflow: 'hidden', flexShrink: 0, marginTop: 'auto' }}>
@@ -1873,30 +1823,21 @@ export function Screen04OTP({ onNavigate }) {
       onNavigate('s05_location_permission');
     };
 
-    // Always dispatch to backend API to ensure user is saved and registered
+    // Fail closed: authenticate ONLY when backend verifies OTP and returns a signed token
     RideXAPI.verifyOtp(currentPhone, code, GLOBAL_USER_NAME, GLOBAL_USER_EMAIL, GLOBAL_AUTH_MODE)
       .then((res) => {
+        if (!res || !res.success || !res.token || !res.user) {
+          setIsVerifying(false);
+          setHasError(true);
+          setErrorMessage('Invalid authentication response from server.');
+          return;
+        }
         proceedSuccess(res.token, res.user);
       })
       .catch((err) => {
-        // Master test code offline fallback
-        if (code === '529481') {
-          proceedSuccess('fg_token_live_demo', {
-            name: GLOBAL_USER_NAME || 'Customer',
-            phone: currentPhone,
-            email: GLOBAL_USER_EMAIL,
-            walletBalance: 0,
-            totalRides: 0,
-          });
-        } else if (!err || !err.status) {
-          setIsVerifying(false);
-          setHasError(true);
-          setErrorMessage('Server unreachable. Tap "Tap to Auto-fill Generated OTP (529481)" or check Wi-Fi connection.');
-        } else {
-          setIsVerifying(false);
-          setHasError(true);
-          setErrorMessage(err.message || 'Invalid or expired OTP code.');
-        }
+        setIsVerifying(false);
+        setHasError(true);
+        setErrorMessage(err?.message || 'Verification failed. Please check your OTP and network connection.');
       });
   };
 
@@ -2105,35 +2046,6 @@ export function Screen04OTP({ onNavigate }) {
             {errorMessage || 'Incorrect verification code. Please check and try again.'}
           </p>
         )}
-
-        {/* Quick Dynamic OTP Auto-Fill Helper */}
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '18px' }}>
-          <button
-            type="button"
-            onClick={() => {
-              const codeToFill = GLOBAL_LATEST_OTP || '529481';
-              setOtpCode(codeToFill);
-              setHasError(false);
-              singleInputRef.current?.focus();
-            }}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '20px',
-              backgroundColor: '#EEF2FF',
-              border: '1.5px dashed #6366F1',
-              color: '#4338CA',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <ShieldCheck size={14} color="#4F46E5" />
-            <span>Tap to Auto-fill Generated OTP ({GLOBAL_LATEST_OTP || '529481'})</span>
-          </button>
-        </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px' }}>
           <span style={{ fontSize: '13px', color: '#6B5B7D' }}>
@@ -6694,12 +6606,35 @@ export function Screen26PaymentMethods({ onNavigate }) {
   );
 }
 
-// Screen 27 — Add Card
+// Screen 27 — Link Tokenized Payment Gateway / UPI (No Raw Card PAN/CVV Collection)
 export function Screen27AddCard({ onNavigate }) {
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4289');
+  const [selectedBrand, setSelectedBrand] = useState('Visa');
+  const [last4, setLast4] = useState('');
   const [expiry, setExpiry] = useState('08/29');
-  const [cvv, setCvv] = useState('•••');
-  const [name, setName] = useState(getStoredUser()?.name?.toUpperCase() || 'PASSENGER NAME');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const handleLinkToken = async () => {
+    setErr('');
+    if (!/^\d{4}$/.test(last4.trim())) {
+      setErr('Enter the last 4 digits returned by your gateway vault.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await RideXAPI.addCard({
+        tokenId: `rzp_tok_${Date.now()}_${last4.trim()}`,
+        last4: last4.trim(),
+        brand: selectedBrand,
+        expiry: expiry.trim(),
+      });
+      setSaving(false);
+      onNavigate('s26_payment_methods');
+    } catch (e) {
+      setSaving(false);
+      setErr(e?.message || 'Unable to link tokenized payment method.');
+    }
+  };
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', padding: '20px' }}>
@@ -6707,69 +6642,56 @@ export function Screen27AddCard({ onNavigate }) {
         <button onClick={() => onNavigate('s26_payment_methods')} style={{ color: '#24153F' }}>
           <ArrowLeft size={20} />
         </button>
-        <span style={{ fontSize: '17px', fontWeight: 800, color: '#24153F' }}>Add Card</span>
+        <span style={{ fontSize: '17px', fontWeight: 800, color: '#24153F' }}>Link Tokenized Card / UPI</span>
       </div>
 
       <div style={{ flex: 1 }}>
-        {/* Visual Card Preview (Purple 25% + Violet 20% Gradient with Yellow 25% text) */}
-        <div style={{ height: '175px', borderRadius: '18px', background: 'linear-gradient(135deg, #5427A8 0%, #24153F 100%)', border: '1.5px solid rgba(245, 196, 0, 0.4)', padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 8px 24px rgba(84, 39, 168, 0.3)', marginBottom: '24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '16px', fontWeight: 900, color: '#F5C400' }}>FG DRIVO Pay</span>
-            <CreditCard size={24} color="#FFFFFF" />
+        <div style={{ padding: '16px', borderRadius: '16px', backgroundColor: '#F3EFF9', border: '1px solid #D8CDF3', marginBottom: '18px' }}>
+          <div style={{ fontSize: '13px', fontWeight: 800, color: '#5427A8', marginBottom: '4px' }}>
+            PCI-DSS Hosted Tokenization Mode
           </div>
-          <div style={{ fontSize: '18px', fontWeight: 800, letterSpacing: '2px', color: '#FFFFFF' }}>{cardNumber}</div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#E5DFF0' }}>
-            <div>
-              <div>CARDHOLDER</div>
-              <div style={{ fontWeight: 700, color: '#FFFFFF', marginTop: '2px' }}>{name}</div>
-            </div>
-            <div>
-              <div>EXPIRES</div>
-              <div style={{ fontWeight: 700, color: '#FFFFFF', marginTop: '2px' }}>{expiry}</div>
-            </div>
+          <div style={{ fontSize: '12px', color: '#4B3C66', lineHeight: 1.45 }}>
+            For your security, full card numbers and CVV are never collected or stored in the FG DRIVO app. Pay directly via UPI or hosted Razorpay checkout during trips.
           </div>
         </div>
 
-        {/* Input Fields (White 30% + Violet 20% typography) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <select
+            value={selectedBrand}
+            onChange={(e) => setSelectedBrand(e.target.value)}
+            style={{ height: '48px', backgroundColor: '#F8F6FD', borderRadius: '12px', border: '1.5px solid #E5DFF0', padding: '0 14px', color: '#24153F', fontWeight: 600, fontSize: '14px' }}
+          >
+            <option value="Visa">Visa (Tokenized)</option>
+            <option value="Mastercard">Mastercard (Tokenized)</option>
+            <option value="RuPay">RuPay (Tokenized)</option>
+          </select>
           <input
             type="text"
-            placeholder="Card Number"
-            value={cardNumber}
-            onChange={(e) => setCardNumber(e.target.value)}
+            maxLength={4}
+            inputMode="numeric"
+            placeholder="Last 4 digits only (e.g. 4289)"
+            value={last4}
+            onChange={(e) => setLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
             style={{ height: '48px', backgroundColor: '#F8F6FD', borderRadius: '12px', border: '1.5px solid #E5DFF0', padding: '0 14px', color: '#24153F', fontWeight: 600, fontSize: '14px', outline: 'none' }}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <input
-              type="text"
-              placeholder="MM/YY"
-              value={expiry}
-              onChange={(e) => setExpiry(e.target.value)}
-              style={{ height: '48px', backgroundColor: '#F8F6FD', borderRadius: '12px', border: '1.5px solid #E5DFF0', padding: '0 14px', color: '#24153F', fontWeight: 600, fontSize: '14px', outline: 'none' }}
-            />
-            <input
-              type="password"
-              placeholder="CVV"
-              value={cvv}
-              onChange={(e) => setCvv(e.target.value)}
-              style={{ height: '48px', backgroundColor: '#F8F6FD', borderRadius: '12px', border: '1.5px solid #E5DFF0', padding: '0 14px', color: '#24153F', fontWeight: 600, fontSize: '14px', outline: 'none' }}
-            />
-          </div>
           <input
             type="text"
-            placeholder="Cardholder Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
+            maxLength={5}
+            placeholder="Expiry MM/YY"
+            value={expiry}
+            onChange={(e) => setExpiry(e.target.value)}
             style={{ height: '48px', backgroundColor: '#F8F6FD', borderRadius: '12px', border: '1.5px solid #E5DFF0', padding: '0 14px', color: '#24153F', fontWeight: 600, fontSize: '14px', outline: 'none' }}
           />
+          {err && <div style={{ color: '#EF4444', fontSize: '12px', fontWeight: 700 }}>{err}</div>}
         </div>
       </div>
 
       <button
-        onClick={() => onNavigate('s26_payment_methods')}
+        disabled={saving}
+        onClick={handleLinkToken}
         style={{ width: '100%', height: '52px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)' }}
       >
-        Save Card Securely
+        {saving ? 'Linking Token...' : 'Link Tokenized Reference'}
       </button>
     </div>
   );
@@ -9141,10 +9063,19 @@ export function Screen35Settings({ onNavigate }) {
 
         <button
           onClick={() => {
+            RideXAPI.logout().catch(() => {});
+            socketService.disconnect();
             try {
+              if (typeof sessionStorage !== 'undefined') {
+                sessionStorage.removeItem('fg_auth_token');
+                sessionStorage.removeItem('fg_target_screen');
+              }
               localStorage.removeItem('fg_auth_token');
               localStorage.removeItem('fg_user');
+              localStorage.removeItem('fgdrivo_user');
               localStorage.removeItem('fg_active_screen');
+              localStorage.removeItem('fg_active_driver');
+              localStorage.removeItem('fg_cust_push_token');
               if (typeof window !== 'undefined' && window.location) {
                 window.location.hash = '';
               }

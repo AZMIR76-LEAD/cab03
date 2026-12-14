@@ -4,16 +4,18 @@ import { db } from '../db.js';
 import { appConfig } from '../config/appConfig.js';
 import { ApiError } from '../middleware/errorHandler.js';
 import { SMSService } from '../services/smsService.js';
+import { issueToken, isDemoAuthAllowed, verifySocialIdToken } from '../services/securityService.js';
 
 // In-memory verification cache with TTL: phone -> { code, expiresAt, attempts, lastSentAt }
 const otpStore = new Map();
 
-function generateSignedToken(userId, phone) {
-  const secret = process.env.JWT_SECRET || process.env.AUTH_SECRET || 'fg_drivo_secure_hmac_secret_2026';
-  const timestamp = Date.now();
-  const payload = `${userId || 'u'}:${phone}:${timestamp}`;
-  const signature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
-  return `${appConfig.auth.tokenPrefix}${Buffer.from(`${payload}:${signature}`).toString('base64url')}`;
+function generatePassengerToken(user) {
+  return issueToken({
+    role: 'passenger',
+    sub: user?.id || 'u',
+    phone: user?.phone || user?.email || '',
+    ttlMs: 24 * 60 * 60 * 1000,
+  });
 }
 
 export class AuthController {
@@ -146,10 +148,8 @@ export class AuthController {
       throw new ApiError('Too many failed verification attempts. This OTP has been invalidated for security. Please request a new OTP.', 429);
     }
 
-    // Master testing code (529481) allowed in dev or while SMS provider is in mock mode
-    const isProd = process.env.NODE_ENV === 'production';
-    const hasLiveSms = Boolean(process.env.SMS_API_KEY) && (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase() !== 'mock';
-    const isDemoMatch = (!isProd || !hasLiveSms || process.env.ALLOW_DEMO_OTP === 'true') && cleanOtp === appConfig.auth.demoOtp;
+    // Demo testing OTP strictly blocked in NODE_ENV === 'production'
+    const isDemoMatch = isDemoAuthAllowed() && cleanOtp === '529481';
     const isStoreMatch = cached && cached.code === cleanOtp && cached.expiresAt > Date.now();
 
     const isValid = isDemoMatch || isStoreMatch;
@@ -247,7 +247,7 @@ export class AuthController {
       });
     }
 
-    const token = generateSignedToken(user.id, lookupKey);
+    const token = generatePassengerToken(user);
 
     return res.json({
       success: true,
@@ -255,6 +255,20 @@ export class AuthController {
       token,
       user,
     });
+  }
+
+  static async logout(req, res) {
+    if (req.auth?.jti) {
+      await db.revokeToken(req.auth.jti, req.auth.exp);
+      await db.addAuditLog({
+        actorRole: req.auth.role || 'passenger',
+        actorId: req.auth.sub || req.auth.phone || 'unknown',
+        action: 'SESSION_LOGOUT',
+        target: req.auth.jti,
+        correlationId: req.correlationId || '',
+      });
+    }
+    return res.json({ success: true, message: 'Session revoked successfully.' });
   }
 
   static async checkEmail(req, res) {
@@ -272,15 +286,16 @@ export class AuthController {
   }
 
   static async socialLogin(req, res) {
-    const { email, name, provider, avatar } = req.body;
-    const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail) {
-      throw new ApiError('Email is required for social verification.', 400);
+    const { idToken, provider = 'google', name, avatar } = req.body || {};
+    const verified = await verifySocialIdToken({ idToken, provider });
+    if (!verified.valid) {
+      throw new ApiError(verified.error || 'Verified identity token is required for social login.', 401);
     }
 
+    const cleanEmail = verified.email;
     const existingUser = await db.findUserByEmail(cleanEmail);
     if (existingUser && existingUser.phone) {
-      const token = generateSignedToken(existingUser.id, existingUser.phone);
+      const token = generatePassengerToken(existingUser);
       return res.json({
         success: true,
         exists: true,
@@ -298,8 +313,8 @@ export class AuthController {
       message: 'Social account verified. Mobile number required to link for ride dispatch.',
       profile: {
         email: cleanEmail,
-        name: (existingUser && existingUser.name) || name || `${provider === 'apple' ? 'Apple' : 'Google'} User`,
-        avatar: (existingUser && existingUser.avatar) || avatar || '',
+        name: (existingUser && existingUser.name) || verified.name || name || `${provider === 'apple' ? 'Apple' : 'Google'} User`,
+        avatar: (existingUser && existingUser.avatar) || verified.avatar || avatar || '',
       },
     });
   }

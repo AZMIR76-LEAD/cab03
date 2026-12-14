@@ -10,7 +10,8 @@ dist-ssr/
 *.apk
 apks/
 
-# Environment variables & Secrets (CRITICAL: Never commit API keys)
+# Runtime Data & Secrets (CRITICAL: Never commit secrets or live state)
+server/data/database.json
 .env
 .env.local
 .env.development.local

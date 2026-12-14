@@ -4,11 +4,10 @@
   "webDir": "../dist/driver",
   "bundledWebRuntime": false,
   "server": {
-    "androidScheme": "http",
-    "cleartext": true
+    "androidScheme": "https"
   },
   "android": {
-    "allowMixedContent": true
+    "allowMixedContent": false
   },
   "plugins": {
     "SplashScreen": {

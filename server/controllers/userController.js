@@ -1,15 +1,22 @@
 // FG DRIVO User Profile Controller
 import { db } from '../db.js';
+import { ApiError } from '../middleware/errorHandler.js';
 
 export class UserController {
   static async getProfile(req, res) {
-    const user = (await db.getUserFromReq(req)) || db.get('user');
+    const user = req.authUser || (await db.getUserFromReq(req));
+    if (!user) {
+      throw new ApiError('Authentication required.', 401);
+    }
     return res.json(user);
   }
 
   static async updateProfile(req, res) {
-    const { name, phone, email, avatar } = req.body;
-    const user = (await db.getUserFromReq(req)) || db.get('user');
+    const { name, phone, email, avatar } = req.body || {};
+    const user = req.authUser || (await db.getUserFromReq(req));
+    if (!user) {
+      throw new ApiError('Authentication required.', 401);
+    }
 
     if (name) {
       user.name = name.trim();
@@ -19,7 +26,7 @@ export class UserController {
       user.phone = phone.trim();
     }
     if (email) {
-      user.email = email.trim();
+      user.email = email.trim().toLowerCase();
     }
     if (avatar !== undefined) {
       user.avatar = avatar;
@@ -32,11 +39,15 @@ export class UserController {
           [user.name, user.greetingName, user.phone, user.email, user.avatar || null, user.id]
         );
       } catch (e) {
-        console.warn('Failed to update user in Supabase:', e.message);
+        console.warn('Failed to update user in PostgreSQL:', e.message);
       }
     }
 
-    db.set('user', user);
+    if (!db.data.users) db.data.users = {};
+    db.data.users[user.id] = user;
+    const tenDigits = db.normalizePhone10(user.phone);
+    if (tenDigits) db.data.users[tenDigits] = user;
+    db.save();
 
     return res.json({
       success: true,

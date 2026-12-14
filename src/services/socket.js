@@ -5,7 +5,8 @@ import { io } from 'socket.io-client';
 import { Capacitor } from '@capacitor/core';
 
 const getSocketUrl = () => {
-  if (typeof localStorage !== 'undefined') {
+  const isDev = Boolean(import.meta.env?.DEV);
+  if (isDev && typeof localStorage !== 'undefined') {
     const custom = localStorage.getItem('fg_backend_url');
     if (custom) return custom.replace(/\/+$/, '');
   }
@@ -13,12 +14,24 @@ const getSocketUrl = () => {
     if (import.meta.env.VITE_API_URL) {
       return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
     }
-    return 'http://10.19.111.166:5000';
+    return isDev ? 'http://10.19.111.166:5000' : 'https://fg-drivo-api-production.up.railway.app';
   }
-  return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+  return isDev && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'http://127.0.0.1:5000'
     : window.location.origin;
 };
+
+function getAuthToken() {
+  try {
+    return (
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_auth_token')) ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('fg_auth_token') : null) ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
 
 const SOCKET_URL = getSocketUrl();
 
@@ -31,9 +44,18 @@ class SocketClient {
   }
 
   connect() {
+    const token = getAuthToken();
+    if (!token) return null;
     if (this.socket && this.socket.connected) return this.socket;
 
+    if (this.socket) {
+      this.socket.auth = { token };
+      this.socket.connect();
+      return this.socket;
+    }
+
     this.socket = io(SOCKET_URL, {
+      auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 10,
@@ -138,6 +160,15 @@ class SocketClient {
     if (this.listeners.has(event)) {
       this.listeners.get(event).delete(callback);
     }
+  }
+
+  disconnect() {
+    if (this.socket) {
+      this.socket.disconnect();
+      this.socket = null;
+    }
+    this.currentRideId = null;
+    this.isConnected = false;
   }
 
   notifyListeners(event, data) {

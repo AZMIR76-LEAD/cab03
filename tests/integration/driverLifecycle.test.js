@@ -106,6 +106,7 @@ describe('Integration Tests: Customer-Driver Full Trip Lifecycle', () => {
     assert.strictEqual(db.get('activeRide').status, RIDE_STATUSES.COMPLETED);
     assert.strictEqual(db.get('activeRide').fare, grossFare);
     assert.ok(db.get('activeRide').fareBreakdown.netEarnings > 0);
+    db.removeActiveRide(rideId);
   });
 
   it('should strictly filter ride offers by vehicle category so SUV drivers never receive Sedan offers', () => {

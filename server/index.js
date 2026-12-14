@@ -9,6 +9,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +19,8 @@ import { appConfig } from './config/appConfig.js';
 import { CITY_INFO } from './config/constants.js';
 import { requestLogger } from './middleware/logger.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
+import { globalApiLimiter } from './middleware/rateLimiter.js';
+import { assertProductionSecurityReady } from './services/securityService.js';
 import { initSocketServer } from './services/socketService.js';
 import { RideSimulationService } from './services/rideSimulationService.js';
 
@@ -37,17 +40,44 @@ import adminRoutes from './routes/admin.js';
 import { PushService } from './services/pushService.js';
 import { db } from './db.js';
 
+// 0. Fail closed in production if mandatory secrets or live SMS config are missing
+assertProductionSecurityReady();
+
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const httpServer = http.createServer(app);
 
 // 1. Initialize Real-time Socket.IO Engine
 const io = initSocketServer(httpServer);
 
-// 2. Global Core Middlewares
+// 2. Global Security Headers, CORS & Rate Limiting Middlewares
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://maps.googleapis.com', 'https://apis.google.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.tile.openstreetmap.org', 'https://server.arcgisonline.com', 'https://images.unsplash.com', 'https://maps.gstatic.com', 'https://maps.googleapis.com'],
+        connectSrc: ["'self'", 'wss:', 'ws:', 'https://fg-drivo-api-production.up.railway.app', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://maps.googleapis.com', 'https://routes.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+        objectSrc: ["'none'"],
+        upgradeInsecureRequests: appConfig.env === 'production' ? [] : null,
+      },
+    },
+    hsts: appConfig.env === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
+    frameguard: { action: 'deny' },
+    noSniff: true,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  })
+);
 app.use(cors(appConfig.cors));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(requestLogger);
+app.use('/api', globalApiLimiter);
 
 // 3. API Directory & Documentation Endpoint
 app.get('/api/docs', (req, res) => {
@@ -119,38 +149,17 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/routes', routesRoutes);
 app.use('/api/admin', adminRoutes);
 
-// 5. System Health Check
+// 5. Minimal Public Health Check (detailed diagnostics live on /api/admin/health)
 app.get('/api/health', (req, res) => {
-  const memoryUsage = process.memoryUsage();
   res.json({
     status: 'online',
     service: 'FG DRIVO Mobility Backend Engine',
     version: '2.0.0',
     region: `${CITY_INFO.name}, ${CITY_INFO.state} (${CITY_INFO.rtoCode})`,
-    environment: appConfig.env,
     database: {
-      provider: db.isPostgresConnected ? 'PostgreSQL (Cloud Database)' : 'Local Atomic JSON Store',
       connected: db.isPostgresConnected,
-      error: db.lastPostgresError || null,
-      tables: ['users', 'drivers', 'driver_registrations', 'rides', 'transactions', 'device_tokens', 'ride_messages', 'sos_alerts'],
     },
-    integrations: {
-      driverKycStorage: db.isPostgresConnected ? 'PostgreSQL (driver_registrations)' : 'Local Atomic JSON Store',
-      routingMode: (process.env.GOOGLE_MAPS_SERVER_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY)
-        ? 'google_routes_api_v2'
-        : 'osrm_live_with_network_fallback',
-      smsProvider: (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase(),
-      smsLiveConfigured: Boolean(process.env.SMS_API_KEY),
-      pushNotifications: PushService.getStatus(),
-    },
-    socketConnectedClients: io ? io.engine.clientsCount : 0,
     timestamp: new Date().toISOString(),
-    uptimeSeconds: Math.floor(process.uptime()),
-    memory: {
-      rssMb: Math.round(memoryUsage.rss / 1024 / 1024),
-      heapUsedMb: Math.round(memoryUsage.heapUsed / 1024 / 1024),
-      heapTotalMb: Math.round(memoryUsage.heapTotal / 1024 / 1024),
-    },
   });
 });
 

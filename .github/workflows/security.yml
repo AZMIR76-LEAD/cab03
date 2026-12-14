@@ -1,0 +1,34 @@
+name: FG DRIVO Security & Regression Pipeline
+
+on:
+  push:
+    branches: [main, add_fu_drivo_driver]
+  pull_request:
+    branches: [main]
+
+jobs:
+  security-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Production dependency vulnerability check
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Verify driver package lockfile & dependencies
+        working-directory: driver
+        run: npm ci --ignore-scripts
+
+      - name: Build production web & driver bundles
+        run: npm run build
+
+      - name: Run full unit, integration & security regression suite
+        run: npm test

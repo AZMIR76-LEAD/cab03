@@ -1,30 +1,30 @@
 # =============================================================================
-# FG DRIVO MOBILITY PLATFORM — PRODUCTION DOCKERFILE
-# =============================================================================
-# Multi-stage container for single-port unified deployment
-# Compatible with Google Cloud Run, AWS ECS/Lightsail, Railway, Render, Fly.io
+# FG DRIVO MOBILITY PLATFORM — HARDENED MULTI-STAGE PRODUCTION DOCKERFILE
 # =============================================================================
 
-FROM node:20-alpine AS runner
-
+FROM node:20-alpine AS builder
 WORKDIR /app
-
-# 1. Install production dependencies
 COPY package*.json ./
 RUN npm ci --include=dev
-
-# 2. Copy source code
 COPY . .
-
-# 3. Compile optimized production frontend bundle (Vite)
 RUN npm run build
 
-# 4. Set runtime environment
+FROM node:20-alpine AS runner
+WORKDIR /app
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=5000
 
-EXPOSE 5000
+COPY package*.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 
-# 5. Launch unified server
+COPY --from=builder /app/server ./server
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/admin ./admin
+COPY --from=builder /app/driver ./driver
+
+RUN mkdir -p /app/server/data && chown -R node:node /app
+USER node
+
+EXPOSE 5000
 CMD ["npm", "start"]

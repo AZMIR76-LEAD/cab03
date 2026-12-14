@@ -1,30 +1,33 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { issueToken, verifyToken } from '../../server/services/securityService.js';
 
 describe('Unit Tests: Driver Authentication & Verification Rules', () => {
   it('should validate phone number format', () => {
     const isValidPhone = (p) => typeof p === 'string' && /^[0-9]{10}$/.test(p.trim().replace(/^\+91/, ''));
-    
+
     assert.strictEqual(isValidPhone('9811234567'), true);
     assert.strictEqual(isValidPhone('98112'), false);
     assert.strictEqual(isValidPhone('abcdefghij'), false);
   });
 
-  it('should accept valid driver reviewer verification PIN (529481)', () => {
-    const checkOtp = (code) => code === '529481' || (typeof code === 'string' && code.length === 6 && /^\d+$/.test(code));
+  it('should validate 6-digit driver OTP format without hardcoded bypasses', () => {
+    const isValidOtpFormat = (code) => typeof code === 'string' && /^\d{6}$/.test(code.trim());
 
-    assert.strictEqual(checkOtp('529481'), true);
-    assert.strictEqual(checkOtp('123456'), true);
-    assert.strictEqual(checkOtp('123'), false);
-    assert.strictEqual(checkOtp(''), false);
+    assert.strictEqual(isValidOtpFormat('123456'), true);
+    assert.strictEqual(isValidOtpFormat('123'), false);
+    assert.strictEqual(isValidOtpFormat('abcdef'), false);
+    assert.strictEqual(isValidOtpFormat(''), false);
   });
 
-  it('should ensure driver auth token contains valid prefix and timestamp signature', () => {
-    const generateDriverToken = () => `drv_tok_${Date.now()}_auth`;
-    const token = generateDriverToken();
+  it('should issue and verify signed fgv1 driver auth tokens', () => {
+    const token = issueToken({ sub: '9876543210', phone: '9876543210', role: 'driver' }, { ttlSec: 3600 });
+    const verified = verifyToken(token, { expectedRole: 'driver' });
 
-    assert.ok(token.startsWith('drv_tok_'));
-    assert.ok(token.endsWith('_auth'));
+    assert.ok(token.startsWith('fgv1.'));
+    assert.ok(verified);
+    assert.strictEqual(verified.role, 'driver');
+    assert.strictEqual(verified.phone, '9876543210');
   });
 
   it('should verify driver vehicle attributes contain mandatory compliance fields', () => {

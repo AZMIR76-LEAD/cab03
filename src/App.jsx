@@ -221,8 +221,13 @@ export default function App() {
     };
   }, [handleBack, handleNavigate, currentMobileScreen]);
 
-  // Real-time Push Notification Relay & Device Registration
+  // Real-time Push Notification Relay & Device Registration (only when authenticated)
   useEffect(() => {
+    const token =
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_auth_token')) ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('fg_auth_token') : null);
+    if (!token) return undefined;
+
     socketService.connect();
 
     const registerCustomerPush = () => {
@@ -232,16 +237,13 @@ export default function App() {
         const phone = user?.phone || '';
         if (phone) socketService.subscribeUser(phone);
 
-        let token = localStorage.getItem('fg_cust_push_token');
-        if (!token) {
-          token = `web_usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-          localStorage.setItem('fg_cust_push_token', token);
+        let pushTok = localStorage.getItem('fg_cust_push_token');
+        if (!pushTok) {
+          pushTok = `web_usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          localStorage.setItem('fg_cust_push_token', pushTok);
         }
         RideXAPI.registerPushDevice({
-          role: 'passenger',
-          phone,
-          targetId: user?.id || phone || 'passenger',
-          token,
+          token: pushTok,
           platform: window.Capacitor?.isNativePlatform?.() ? 'android' : 'web',
           deviceName: navigator.userAgent?.includes('Android') ? 'Android Passenger App' : 'Web Passenger Client',
         }).catch(() => {});

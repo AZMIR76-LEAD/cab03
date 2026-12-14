@@ -1101,6 +1101,7 @@ var LANG = localStorage.getItem("fg_lang") || "en";
 var S = {
   mode:"login",
   ph:"",
+  tok:"",
   loc:{lat:10.3673,lng:77.9803},
   on:false,
   trip:null,
@@ -1128,13 +1129,14 @@ var GOAL = 2000;
 var COMM = 0.10;
 var DN = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
-/* Demo approved partners kept in sync with server/routes/driver.js */
-var CO = {
-  "9876543210":{n:"Murugan K",c:"Dindigul",vt:"Sedan",vn:"TN 57 AZ 4821",vd:"FG DRIVO Fleet",y:2022,upi:"murugan@okaxis"},
-  "8765432109":{n:"Karthik R",c:"Madurai",vt:"Premium",vn:"TN 58 BC 9104",vd:"Independent Partner",y:2023,upi:"karthik@oksbi"},
-  "7896541230":{n:"Selvam P",c:"Palani",vt:"SUV",vn:"TN 57 KL 3344",vd:"FG DRIVO Fleet",y:2021,upi:"selvam@ybl"},
-  "6789012345":{n:"Anand S",c:"Dindigul",vt:"Mini",vn:"TN 57 MN 7788",vd:"Independent Partner",y:2024,upi:"anand@okaxis"}
-};
+/* No hardcoded approved-partner allowlist; KYC approval comes strictly from signed server response */
+var CO = {};
+
+function safeImgUri(v){
+  if(typeof v!=="string") return "";
+  var s=v.trim();
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ? s : "";
+}
 
 /* ---------- Bilingual Tamil Dictionary ---------- */
 var TA = {
@@ -1209,28 +1211,88 @@ function applyLang(){
 }
 
 /* ---------- Backend Base & HTTP Helper ---------- */
+function isLocalDevHost(){
+  return location.hostname==="localhost" || location.hostname==="127.0.0.1";
+}
 function getBackendBase(){
-  try{
-    var c = localStorage.getItem("fg_backend_url");
-    if(c) return c.replace(/\/+$/,"");
-  }catch(e){}
+  if(isLocalDevHost()){
+    try{
+      var c = localStorage.getItem("fg_backend_url");
+      if(c) return c.replace(/\/+$/,"");
+    }catch(e){}
+    return location.port==="5000" ? "" : "http://127.0.0.1:5000";
+  }
   if(typeof window.Capacitor!=="undefined" || location.protocol==="file:"){
     return "https://fg-drivo-api-production.up.railway.app";
   }
-  if(location.hostname==="localhost" || location.hostname==="127.0.0.1"){
-    return location.port==="5000" ? "" : "http://127.0.0.1:5000";
-  }
   return location.origin;
+}
+
+function getDriverToken(){
+  if(S.tok) return S.tok;
+  try{
+    return (typeof sessionStorage!=="undefined" && sessionStorage.getItem("fg_driver_token")) || localStorage.getItem("fg_driver_token") || "";
+  }catch(e){ return ""; }
+}
+
+function saveDriverToken(tok){
+  S.tok = tok || "";
+  try{
+    if(tok){
+      if(typeof sessionStorage!=="undefined") sessionStorage.setItem("fg_driver_token", tok);
+      localStorage.setItem("fg_driver_token", tok);
+    } else {
+      if(typeof sessionStorage!=="undefined") sessionStorage.removeItem("fg_driver_token");
+      localStorage.removeItem("fg_driver_token");
+    }
+  }catch(e){}
+}
+
+function forceDriverLogout(reason){
+  clearInterval(S.pl); clearInterval(S.tm); clearInterval(S.waitInt); clearInterval(S.rtp);
+  ringStop(); releaseWake();
+  if(socket){ try{ socket.disconnect(); }catch(e){} socket=null; }
+  S.on=false; S.me=null; S.trip=null; S.offer=null; S.r=null; S.rid=null; S.st=null;
+  saveDriverToken("");
+  try{
+    localStorage.removeItem("fg_driver_session");
+    localStorage.removeItem("fg_driver_ph");
+    localStorage.removeItem("fgdb");
+    localStorage.removeItem("fg_drv_push_tok");
+    Object.keys(localStorage).forEach(function(k){
+      if(k.indexOf("fgp_")===0 || k.indexOf("fgearn_")===0) localStorage.removeItem(k);
+    });
+  }catch(e){}
+  if($("home")) $("home").classList.add("hide");
+  if($("reg")) $("reg").classList.add("hide");
+  if($("frm")) $("frm").classList.add("hide");
+  go("s-auth");
+  if(reason) toast(reason);
 }
 
 function api(method, url, body, cb){
   var base = getBackendBase();
   var full = url.indexOf("http")===0 ? url : base + url;
+  var tok = getDriverToken();
+  var hdrs = {"Content-Type":"application/json"};
+  if(tok) hdrs["Authorization"] = "Bearer " + tok;
   fetch(full, {
     method: method,
-    headers: {"Content-Type":"application/json"},
+    headers: hdrs,
     body: body ? JSON.stringify(body) : undefined
-  }).then(function(r){ return r.json(); }).then(cb || function(){}, function(){ if(cb) cb({err:1}); });
+  }).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(data){
+      if(!r.ok){
+        if(r.status===401 && url.indexOf("/auth/")===-1 && tok){
+          forceDriverLogout("Session expired. Please sign in again.");
+        }
+        return Object.assign({err:1, status:r.status, success:false}, data||{});
+      }
+      return data;
+    });
+  }).then(cb || function(){}, function(){
+    if(cb) cb({err:1, success:false, error:"Network connection failed. Please try again."});
+  });
 }
 
 /* ---------- Local Onboarding & Earnings Persistence ---------- */
@@ -1285,8 +1347,9 @@ function toast(msg){
 }
 
 function promptServerUrl(){
+  if(!isLocalDevHost()) return toast(t("Server endpoint is locked for production security."));
   var cur = getBackendBase();
-  var nu = prompt("FG DRIVO Server Endpoint:\n(Update only if LAN IP changed)", cur);
+  var nu = prompt("FG DRIVO Dev Server Endpoint:", cur);
   if(nu && nu.trim()){
     localStorage.setItem("fg_backend_url", nu.trim().replace(/\/+$/,""));
     updateServerLabels();
@@ -1300,12 +1363,14 @@ function checkSavedSession(){
   try{
     var sess = localStorage.getItem("fg_driver_session");
     var ph = localStorage.getItem("fg_driver_ph");
-    if(sess && ph){
+    var tok = getDriverToken();
+    if(sess && ph && tok){
       S.me = JSON.parse(sess);
       S.ph = ph;
+      S.tok = tok;
       var locRec = lget(ph);
       if(locRec && locRec.D) D = mergePhotos(locRec.D);
-      S.sub = (locRec && (locRec.status==="submitted" || locRec.status==="approved")) ? 1 : (CO[ph]?1:0);
+      S.sub = (locRec && (locRec.status==="submitted" || locRec.status==="approved")) ? 1 : 0;
       enter();
       return true;
     }
@@ -1427,16 +1492,22 @@ $("otp-form").onsubmit = function(e){
   var btn = $("o-go");
   btn.disabled = true;
 
-  /* Check server for existing driver KYC profile + verify OTP */
+  /* Check server OTP strictly: fail closed on HTTP error, network failure, or missing signed token */
   api("POST","/api/driver/auth/verify-otp",{phone:S.ph,code:code},function(res){
-    if(res && !res.err && res.success===false){
+    if(!res || res.err || res.success!==true || !res.token){
       btn.disabled=false;
-      $("oer").textContent = res.error || t("Invalid OTP code");
+      $("oer").textContent = (res && res.error) || t("Invalid OTP code or server unavailable.");
       return;
     }
+    saveDriverToken(res.token);
     api("GET","/api/driver/"+S.ph,null,function(gr){
       btn.disabled=false;
-      S.srv = (gr && gr.driver) ? gr.driver : null;
+      if(!gr || gr.err){
+        saveDriverToken("");
+        $("oer").textContent = (gr && gr.error) || t("Unable to load partner profile.");
+        return;
+      }
+      S.srv = gr.driver || null;
       afterOtp();
     });
   });
@@ -1637,10 +1708,11 @@ function openSectionForm(idx){
         f.o.map(function(o){return '<option value="'+esc(o)+'"'+(o===v?' selected':'')+'>'+esc(t(o))+'</option>'}).join("")+
       '</select>';
     } else if(f.t==="file"){
+      var safeV = safeImgUri(v);
       html += '<label class="up-box" id="f_'+f.k+'">'+
-        '<input type="file" accept="image/*" hidden>'+
-        (v?'<img class="up-prev" src="'+v+'" alt="Preview">':'')+
-        '<span>'+(v?t("Change photo"):'&#128247; '+t("Tap to upload / capture"))+'</span>'+
+        '<input type="file" accept="image/jpeg,image/png,image/webp" hidden>'+
+        (safeV?'<img class="up-prev" src="'+safeV+'" alt="Preview">':'')+
+        '<span>'+(safeV?t("Change photo"):'&#128247; '+t("Tap to upload / capture"))+'</span>'+
       '</label>';
     } else {
       html += '<input class="inp" id="f_'+f.k+'" type="'+(f.t==="date"?"date":"text")+'" value="'+esc(v)+'"'+
@@ -1751,11 +1823,17 @@ function submitApplication(){
     return;
   }
   S.sub = 1;
-  S.st = "approved";
-  lset("status","approved");
+  S.st = "submitted";
+  lset("status","submitted");
   drawReg();
   api("POST","/api/driver/"+S.ph+"/submit",{},function(r){
-    if(r && r.driver){ S.srv = r.driver; }
+    if(r && !r.err && r.driver){
+      S.srv = r.driver;
+      S.st = r.status || r.driver.status || "submitted";
+      lset("status", S.st);
+      drawReg();
+      prof();
+    }
   });
 }
 
@@ -1823,7 +1901,7 @@ function afterOtp(){
   var srv = S.srv;
   var loc = lget(S.ph);
 
-  var isKnownApproved = !!(CO[S.ph] || (srv && (srv.status==="approved" || srv.status==="submitted")) || (loc && (loc.status==="approved" || loc.status==="submitted")));
+  var isKnownApproved = !!((srv && (srv.status==="approved" || srv.status==="submitted")) || (loc && (loc.status==="approved" || loc.status==="submitted")));
 
   if(srv && srv.D) D = mergePhotos(srv.D);
   else if(loc && loc.D) D = mergePhotos(loc.D);
@@ -1885,8 +1963,9 @@ function prof(){
   if($("pc")) $("pc").textContent = t(m.c) + " \u00B7 Partner since " + m.y;
   if($("pid-txt")) $("pid-txt").textContent = "ID: DRV-" + (S.ph?S.ph.slice(-4):"0000") + " \u00B7 +91 " + (S.ph||"");
   if($("pa")){
-    $("pa").textContent = m.ph ? "" : m.n.split(/\s+/).map(function(w){return w[0]}).join("").slice(0,2).toUpperCase();
-    $("pa").style.backgroundImage = m.ph ? "url("+m.ph+")" : "";
+    var safeAvatar = safeImgUri(m.ph);
+    $("pa").textContent = safeAvatar ? "" : m.n.split(/\s+/).map(function(w){return w[0]}).join("").slice(0,2).toUpperCase();
+    $("pa").style.backgroundImage = safeAvatar ? 'url("'+safeAvatar+'")' : "";
   }
   if($("pvt")) $("pvt").textContent = t(m.vt) + " (" + t(m.vd) + ")";
   if($("pvn")) $("pvn").textContent = m.vn;
@@ -1976,10 +2055,10 @@ function mapLib(cb){
   }
   var l=document.createElement("link");
   l.rel="stylesheet";
-  l.href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";
+  l.href="vendor/leaflet/leaflet.css";
   document.head.appendChild(l);
   var sc=document.createElement("script");
-  sc.src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";
+  sc.src="vendor/leaflet/leaflet.js";
   sc.onload=function(){
     if(window.L && window.L.noConflict) LF = window.LF = window.L.noConflict();
     else if(window.L && window.L.map) LF = window.LF = window.L;
@@ -2197,9 +2276,13 @@ function registerDriverPush(){
 var socket=null;
 function getDriverSocket(){
   if(socket) return socket;
+  var tok = getDriverToken();
+  if(!tok) return null;
   if(typeof io!=="undefined"){
     var base = getBackendBase();
-    socket = base ? io(base,{transports:["websocket","polling"],reconnection:true}) : io({transports:["websocket","polling"],reconnection:true});
+    socket = base
+      ? io(base,{auth:{token:tok},transports:["websocket","polling"],reconnection:true})
+      : io({auth:{token:tok},transports:["websocket","polling"],reconnection:true});
     socket.on("connect",function(){
       registerWithDispatch();
       if(S.rid) socket.emit("ride:subscribe", S.rid);
@@ -2622,15 +2705,14 @@ function navGo(isDrop){
   });
 }
 
-/* ---------- Collect Payment Screen (#payv) ---------- */
+/* ---------- Collect Payment Screen (#payv) — Tokenized UPI / Cash Only (No Raw PAN/CVV) ---------- */
 function payUI(){
   var r=S.r||["Pickup","Drop",5,180], fare=Number(r[3])||180, sel="cash", busy=0, paid=0;
-  var UV="", CD={n:"",nm:"",ex:"",cv:""};
+  var UV="";
   if($("payv")) $("payv").remove();
   $("app").insertAdjacentHTML("beforeend",'<div id="payv"></div>');
-  var PM={cash:["\uD83D\uDCB5","Cash","Collect cash from customer"],upi:["\uD83D\uDCF1","UPI","Customer pays via UPI ID"],card:["\uD83D\uDCB3","Debit Card","Enter card details"]};
+  var PM={cash:["\uD83D\uDCB5","Cash","Collect cash from customer"],upi:["\uD83D\uDCF1","UPI","Customer pays via UPI ID or QR"]};
 
-  function luhn(s){var n=0,d=0,i,x;for(i=s.length-1;i>=0;i--){x=+s[i];if(d){x*=2;if(x>9)x-=9}n+=x;d=!d}return n%10===0}
   function draw(){
     var net=Math.round(fare*(1-COMM));
     $("payv").innerHTML =
@@ -2640,8 +2722,7 @@ function payUI(){
       Object.keys(PM).map(function(k){
         return '<div class="po'+(k===sel?' on':'')+'" data-m="'+k+'"><i>'+PM[k][0]+'</i><div><b>'+t(PM[k][1])+'</b><small>'+t(PM[k][2])+'</small></div><u></u></div>';
       }).join("")+'</div>'+
-      (sel==="upi"?'<div class="card" style="margin:6px 16px"><label class="lb" for="upid" style="display:block;font-size:12px;font-weight:800;margin-bottom:6px">Customer UPI ID</label><input class="inp" id="upid" placeholder="name@okaxis" value="'+esc(UV)+'"><div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm"].map(function(s){return '<span data-s="'+s+'">'+s+'</span>'}).join("")+'</div><div class="err-msg" id="perr"></div></div>':
-       sel==="card"?'<div class="card" style="margin:6px 16px"><input class="inp" id="cdn" inputmode="numeric" maxlength="19" placeholder="Card Number" value="'+esc(CD.n)+'" style="margin-bottom:8px"><input class="inp" id="cdm" placeholder="Name on Card" value="'+esc(CD.nm)+'" style="margin-bottom:8px"><div class="row"><input class="inp" id="cde" inputmode="numeric" maxlength="5" placeholder="MM/YY" value="'+esc(CD.ex)+'"><input class="inp" id="cdv" type="password" inputmode="numeric" maxlength="3" placeholder="CVV" value="'+esc(CD.cv)+'"></div><div class="err-msg" id="perr"></div></div>':"")+
+      (sel==="upi"?'<div class="card" style="margin:6px 16px"><label class="lb" for="upid" style="display:block;font-size:12px;font-weight:800;margin-bottom:6px">Customer UPI ID</label><input class="inp" id="upid" placeholder="name@okaxis" value="'+esc(UV)+'"><div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm"].map(function(s){return '<span data-s="'+s+'">'+s+'</span>'}).join("")+'</div><div class="err-msg" id="perr"></div></div>':"")+
       '<div style="padding:12px 16px 20px;margin-top:auto"><button type="button" class="btn" id="pgo">'+(sel==="cash"?"CONFIRM CASH":"REQUEST PAYMENT")+' &middot; '+inr(fare)+'</button></div>';
 
     qa("#payv .po").forEach(function(el){el.onclick=function(){if(!busy){sel=el.dataset.m;draw()}}});
@@ -2649,27 +2730,15 @@ function payUI(){
       $("upid").oninput=function(){UV=this.value.trim();$("perr").textContent=""};
       qa("#payv .uc span").forEach(function(sp){sp.onclick=function(){UV=$("upid").value.split("@")[0]+sp.dataset.s;$("upid").value=UV;$("perr").textContent=""}});
     }
-    if($("cdn")){
-      $("cdn").oninput=function(){CD.n=this.value.replace(/\D/g,"").slice(0,19);this.value=CD.n;$("perr").textContent=""};
-      $("cdm").oninput=function(){CD.nm=this.value;$("perr").textContent=""};
-      $("cde").oninput=function(){var d=this.value.replace(/\D/g,"").slice(0,4);if(d.length>2)d=d.slice(0,2)+"/"+d.slice(2);this.value=CD.ex=d;$("perr").textContent=""};
-      $("cdv").oninput=function(){this.value=CD.cv=this.value.replace(/\D/g,"").slice(0,3);$("perr").textContent=""};
-    }
     $("pgo").onclick = submitPay;
   }
 
   function submitPay(){
     if(busy) return;
     if(sel==="upi" && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(UV)){ $("perr").textContent="Enter valid UPI ID (e.g. name@okaxis)"; return; }
-    if(sel==="card"){
-      if(CD.n.length<13||!luhn(CD.n)){ $("perr").textContent="Invalid card number"; return; }
-      if(CD.nm.trim().length<2){ $("perr").textContent="Enter cardholder name"; return; }
-      if(!/^\d\d\/\d\d$/.test(CD.ex)){ $("perr").textContent="Enter MM/YY"; return; }
-      if(!/^\d{3}$/.test(CD.cv)){ $("perr").textContent="Enter 3-digit CVV"; return; }
-    }
     if(sel==="cash") return donePay();
     busy=1; $("pgo").disabled=true; $("pgo").textContent="Processing...";
-    api("POST","/api/ride/"+S.rid+"/pay",{ph:S.ph,method:sel,amount:fare},function(res){
+    api("POST","/api/ride/"+S.rid+"/pay",{method:sel,amount:fare},function(res){
       busy=0;
       if(res && res.ok) donePay();
       else { $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare); $("perr").textContent="Payment pending. Retry."; }
@@ -2817,11 +2886,11 @@ $("langrow").onclick = function(){
 };
 $("server-row").onclick = promptServerUrl;
 $("out").onclick = function(){
-  online(false); sheet("");
-  S.me=null; S.trip=null; S.offer=null; S.r=null; S.rid=null;
-  try{localStorage.removeItem("fg_driver_session");localStorage.removeItem("fg_driver_ph");}catch(e){}
-  $("home").classList.add("hide");
-  go("s-auth");
+  if(getDriverToken()){
+    api("POST","/api/driver/auth/logout",{},function(){});
+  }
+  sheet("");
+  forceDriverLogout("Signed out securely. Local caches cleared.");
 };
 
 /* ---------- Slide-out Navigation Drawer & Modal ---------- */
@@ -2936,6 +3005,10 @@ function refresh(){
 /* Global handle for diagnostics/tests */
 window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp };
 
+if(!isLocalDevHost()){
+  if($("btn-auth-server")) $("btn-auth-server").classList.add("hide");
+  if($("server-row")) $("server-row").classList.add("hide");
+}
 updateServerLabels();
 applyLang();
 })();

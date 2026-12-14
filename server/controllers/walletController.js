@@ -1,14 +1,20 @@
-// FG DRIVO Wallet & Payment Gateway Controller
+// FG DRIVO Wallet & Payment Gateway Controller (User-Scoped + Audited)
+import crypto from 'crypto';
 import { db } from '../db.js';
+import { ApiError } from '../middleware/errorHandler.js';
 
 export class WalletController {
   static async getWallet(req, res) {
-    const currentUser = (await db.getUserFromReq(req)) || db.get('user') || {};
-    const userId = currentUser.id || null;
-    let balance = parseFloat(currentUser.walletBalance !== undefined ? currentUser.walletBalance : 0);
-    let transactions = [];
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+    const userId = currentUser.id;
+    const localWallet = db.getUserWallet(userId);
+    let balance = parseFloat(localWallet.balance || 0);
+    let transactions = localWallet.transactions || [];
 
-    if (db.isPostgresConnected && db.pgPool && userId) {
+    if (db.isPostgresConnected && db.pgPool) {
       try {
         const userRes = await db.pgPool.query('SELECT wallet_balance FROM users WHERE id = $1', [userId]);
         if (userRes.rows.length > 0) {
@@ -24,25 +30,8 @@ export class WalletController {
           status: row.status,
           gatewayRef: row.gateway_ref,
         }));
-
-        // Strict fix: If user has no credit transactions, any legacy 250/195 mock balance MUST be normalized to 0.00
-        const hasCredit = transactions.some(t => t.type === 'credit');
-        if (!hasCredit && (balance === 250 || balance === 195 || transactions.length === 0)) {
-          if (balance !== 0) {
-            balance = 0.0;
-            await db.pgPool.query('UPDATE users SET wallet_balance = 0.00 WHERE id = $1', [userId]).catch(() => {});
-          }
-        }
       } catch (err) {
         console.warn('PostgreSQL wallet fetch error:', err.message);
-      }
-    } else {
-      const wallet = db.get('wallet') || {};
-      transactions = wallet.transactions || [];
-      const hasCredit = transactions.some(t => t.type === 'credit');
-      balance = (!hasCredit && (wallet.balance === 250 || wallet.balance === 195 || transactions.length === 0)) ? 0.0 : parseFloat(wallet.balance || 0);
-      if (wallet.balance !== balance) {
-        wallet.balance = balance;
       }
     }
 
@@ -50,26 +39,25 @@ export class WalletController {
       balance,
       currency: '₹',
       cashbackEarned: 0,
-      paymentMethods: [
-        { id: 'pm-upi', type: 'UPI', title: 'Google Pay / PhonePe UPI', detail: 'Instant UPI Transfer', isPrimary: true, icon: 'smartphone' },
-        { id: 'pm-card', type: 'CARD', title: 'Credit or Debit Card', detail: 'Visa, Mastercard, RuPay', isPrimary: false, icon: 'credit-card' },
-        { id: 'pm-wallet', type: 'WALLET', title: 'FG DRIVO Money', detail: `Balance: ₹${balance.toFixed(2)}`, isPrimary: false, icon: 'wallet' },
-        { id: 'pm-cash', type: 'CASH', title: 'Cash on Arrival', detail: 'Pay driver directly via cash or QR', isPrimary: false, icon: 'banknote' },
-      ],
+      paymentMethods: localWallet.paymentMethods || [],
       transactions,
     });
   }
 
-  static topup(req, res) {
+  static async topup(req, res) {
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+    const userId = currentUser.id;
     const amount = parseFloat(req.body.amount);
-    const upiId = req.body.upiId || req.body.method || 'UPI';
-    const wallet = db.get('wallet') || {};
+    const upiId = String(req.body.upiId || req.body.method || 'UPI').slice(0, 64);
+    const wallet = db.getUserWallet(userId);
 
     wallet.balance = parseFloat(((wallet.balance || 0) + amount).toFixed(2));
-
-    const utrNumber = 'UPI/' + Math.floor(100000000000 + Math.random() * 900000000000);
+    const utrNumber = `UPI/${crypto.randomInt(100000000000, 999999999999)}`;
     const newTxn = {
-      id: 'TXN-' + Math.floor(1000 + Math.random() * 9000),
+      id: `TXN-${crypto.randomInt(100000, 999999)}`,
       title: `Wallet Top-up (UPI: ${upiId})`,
       date: 'Today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       amount,
@@ -80,11 +68,30 @@ export class WalletController {
     };
 
     wallet.transactions = [newTxn, ...(wallet.transactions || [])];
-    db.set('wallet', wallet);
+    db.saveUserWallet(userId, wallet);
+    currentUser.walletBalance = wallet.balance;
+
+    if (db.isPostgresConnected && db.pgPool) {
+      await db.pgPool.query('UPDATE users SET wallet_balance = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [wallet.balance, userId]).catch(() => {});
+      await db.pgPool.query(
+        `INSERT INTO transactions (id, user_id, amount, type, gateway_ref, status, title, description)
+         VALUES ($1, $2, $3, 'credit', $4, 'completed', $5, $6) ON CONFLICT (id) DO NOTHING`,
+        [newTxn.id, userId, amount, utrNumber, newTxn.title, 'UPI Wallet Load']
+      ).catch(() => {});
+    }
+
+    await db.addAuditLog({
+      actorRole: 'passenger',
+      actorId: userId,
+      action: 'WALLET_TOPUP',
+      target: newTxn.id,
+      correlationId: req.correlationId || '',
+      metadata: { amount, method: 'UPI' },
+    });
 
     return res.json({
       success: true,
-      message: `Successfully loaded ₹${amount.toFixed(2)} to FG DRIVO Money via UPI (${upiId})`,
+      message: `Successfully loaded ₹${amount.toFixed(2)} to FG DRIVO Money via UPI`,
       newBalance: wallet.balance,
       transaction: newTxn,
       utr: utrNumber,
@@ -92,26 +99,28 @@ export class WalletController {
   }
 
   static addCard(req, res) {
-    const { cardNumber = '4289', expiry = '08/29' } = req.body;
-    const cleanNumber = cardNumber.replace(/\D/g, '');
-    const last4 = (cleanNumber.length >= 4 ? cleanNumber.slice(-4) : '4289');
-
-    const wallet = db.get('wallet');
+    const currentUser = req.authUser;
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+    const { tokenId, gatewayToken, last4, expiry = '08/29', brand = 'Card' } = req.body || {};
+    const wallet = db.getUserWallet(currentUser.id);
     const newCard = {
       id: 'pm-card-' + Date.now(),
       type: 'CARD',
-      title: 'Credit Card (••' + last4 + ')',
-      detail: '•••• ' + last4 + ' (Expires ' + expiry + ')',
+      tokenId: tokenId || gatewayToken,
+      title: `${brand} (••${last4})`,
+      detail: `•••• ${last4} (Expires ${expiry})`,
       isPrimary: false,
       icon: 'credit-card',
     };
 
     wallet.paymentMethods = [...(wallet.paymentMethods || []), newCard];
-    db.set('wallet', wallet);
+    db.saveUserWallet(currentUser.id, wallet);
 
     return res.status(201).json({
       success: true,
-      message: 'Payment card securely linked via PCI-DSS tokenization.',
+      message: 'Tokenized payment instrument linked.',
       paymentMethod: newCard,
     });
   }

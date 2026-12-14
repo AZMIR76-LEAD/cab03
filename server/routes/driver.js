@@ -7,6 +7,10 @@ import { emitRideEvent, emitDriverTelemetry, emitAdminEvent } from '../services/
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { SMSService } from '../services/smsService.js';
 import { PushService } from '../services/pushService.js';
+import { issueToken, isDemoAuthAllowed, normalizePhone10 } from '../services/securityService.js';
+import { requireDriver, requireSelfPhone } from '../middleware/auth.js';
+import { validateDriverSectionPayload, validateDriverLocationPayload } from '../middleware/validator.js';
+import { otpSendLimiter, authVerifyLimiter, sensitiveActionLimiter } from '../middleware/rateLimiter.js';
 
 const router = Router();
 const driverOtpStore = new Map();
@@ -52,19 +56,26 @@ router.get('/config', (req, res) => {
   res.json(config);
 });
 
-// 2. Authentication: Send OTP (Dispatches via configured SMS Gateway or mock mode)
-router.post('/auth/send-otp', async (req, res) => {
-  const { phone } = req.body;
+// 2. Authentication: Send OTP (Dispatches via configured SMS Gateway or dev mock mode)
+router.post('/auth/send-otp', otpSendLimiter, async (req, res) => {
+  const { phone } = req.body || {};
   const cleanDigits = (phone || '').replace(/\D/g, '').slice(-10);
   if (!cleanDigits || cleanDigits.length < 10) {
-    return res.status(400).json({ error: 'Valid 10-digit mobile number is required' });
+    return res.status(400).json({ success: false, error: 'Valid 10-digit mobile number is required' });
   }
 
-  const code = String(crypto.randomInt(1000, 9999));
+  const cached = driverOtpStore.get(cleanDigits);
+  if (cached && cached.lastSentAt && Date.now() - cached.lastSentAt < 30000) {
+    const waitSeconds = Math.ceil((30000 - (Date.now() - cached.lastSentAt)) / 1000);
+    return res.status(429).json({ success: false, error: `Please wait ${waitSeconds}s before requesting a new OTP.` });
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
   driverOtpStore.set(cleanDigits, {
     code,
     expiresAt: Date.now() + 5 * 60 * 1000,
     attempts: 0,
+    lastSentAt: Date.now(),
   });
 
   const dispatchResult = await SMSService.sendOtp({ phone: cleanDigits, code });
@@ -80,42 +91,55 @@ router.post('/auth/send-otp', async (req, res) => {
   });
 });
 
-// 3. Authentication: Verify OTP
-router.post('/auth/verify-otp', async (req, res) => {
-  const { phone, code } = req.body;
+// 3. Authentication: Verify OTP (Fail-closed + signed token + brute-force lock)
+router.post('/auth/verify-otp', authVerifyLimiter, async (req, res) => {
+  const { phone, code } = req.body || {};
   const cleanDigits = (phone || '').replace(/\D/g, '').slice(-10);
   const cleanCode = String(code || '').trim();
-  const isProd = process.env.NODE_ENV === 'production';
-  const hasLiveSms = Boolean(process.env.SMS_API_KEY) && (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase() !== 'mock';
-  const allowDemoOrMock = !isProd || !hasLiveSms || process.env.ALLOW_DEMO_OTP === 'true';
+  if (!cleanDigits || cleanDigits.length < 10 || !/^\d{4,6}$/.test(cleanCode)) {
+    return res.status(400).json({ success: false, error: 'Valid 10-digit phone and verification code are required.' });
+  }
 
   const cached = driverOtpStore.get(cleanDigits);
+  if (cached && cached.attempts >= 5) {
+    driverOtpStore.delete(cleanDigits);
+    return res.status(429).json({ success: false, error: 'Too many failed verification attempts. Request a new OTP.' });
+  }
+
   const matchesCached = cached && cached.expiresAt > Date.now() && cached.code === cleanCode;
-  const isDemoOrMockValid = allowDemoOrMock && (cleanCode === '529481' || (cleanCode.length >= 4 && cleanCode.length <= 6 && /^\d+$/.test(cleanCode)));
+  const isDemoOrMockValid =
+    isDemoAuthAllowed() &&
+    (cleanCode === '529481' || (/^\d{4,6}$/.test(cleanCode) && process.env.ALLOW_ANY_DEV_OTP === 'true'));
 
   if (matchesCached || isDemoOrMockValid) {
     if (matchesCached) driverOtpStore.delete(cleanDigits);
     const existing = await db.getDriverRegistration(cleanDigits);
 
+    const driverId = `DRV-${cleanDigits.slice(-4) || '8821'}`;
     const driverProfile = {
-      id: `DRV-${cleanDigits.slice(-4) || '8821'}`,
+      id: driverId,
       name: existing?.D?.prof?.name || 'Driver Partner',
-      phone: phone || '+91 98112 34567',
+      phone: `+91 ${cleanDigits}`,
       rating: 4.92,
       tripsCount: 2420,
       avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
       vehicle: {
         model: existing?.D?.city?.vt || 'Sedan',
         category: (existing?.D?.city?.vt || 'sedan').toLowerCase(),
-        licensePlate: existing?.D?.city?.vn || 'TN 57 AZ 4821',
+        licensePlate: existing?.D?.city?.vn || `TN 57 FG ${cleanDigits.slice(-4)}`,
         color: 'Midnight Black',
       },
-      status: existing?.status || 'approved',
+      status: existing?.status || 'draft',
       walletBalance: earningsLedger.todayNet,
       isOnline: driverOnlineState.isOnline,
     };
 
-    const token = `drv_tok_${Date.now()}_auth`;
+    const token = issueToken({
+      role: 'driver',
+      sub: driverId,
+      phone: cleanDigits,
+      ttlMs: 24 * 60 * 60 * 1000,
+    });
 
     return res.json({
       success: true,
@@ -124,11 +148,29 @@ router.post('/auth/verify-otp', async (req, res) => {
     });
   }
 
-  return res.status(401).json({ error: 'Invalid verification code.' });
+  if (cached) {
+    cached.attempts = (cached.attempts || 0) + 1;
+    if (cached.attempts >= 5) driverOtpStore.delete(cleanDigits);
+  }
+  return res.status(401).json({ success: false, error: 'Invalid or expired verification code.' });
+});
+
+router.post('/auth/logout', requireDriver, async (req, res) => {
+  if (req.auth?.jti) {
+    await db.revokeToken(req.auth.jti, req.auth.exp);
+    await db.addAuditLog({
+      actorRole: 'driver',
+      actorId: req.auth.phone || req.auth.sub,
+      action: 'SESSION_LOGOUT',
+      target: req.auth.jti,
+      correlationId: req.correlationId || '',
+    });
+  }
+  return res.json({ success: true, message: 'Driver session revoked.' });
 });
 
 // 4. Availability Toggle (Online / Offline Duty)
-router.post('/availability', (req, res) => {
+router.post('/availability', requireDriver, (req, res) => {
   const { isOnline, coords } = req.body;
   driverOnlineState.isOnline = Boolean(isOnline);
   if (coords) {
@@ -142,32 +184,29 @@ router.post('/availability', (req, res) => {
   });
 });
 
-// 5. Driver Registration Directory API (PostgreSQL + Atomic JSON backed)
-router.get('/:phone', async (req, res) => {
+// 5. Driver Registration Directory API (Authenticated Self-Only + Masked PII + Validated Uploads)
+router.get('/:phone', requireDriver, requireSelfPhone('phone'), async (req, res) => {
   const driver = await db.getDriverRegistration(req.params.phone);
-  res.json({ success: true, driver: driver || null });
+  res.json({ success: true, driver: driver ? db.maskDriverRegistration(driver) : null });
 });
 
-router.post('/:phone/section', async (req, res) => {
+router.post('/:phone/section', requireDriver, requireSelfPhone('phone'), validateDriverSectionPayload, async (req, res) => {
   const { id, data } = req.body;
-  if (!id) {
-    return res.status(400).json({ success: false, error: 'Section id is required' });
-  }
   const driver = await db.saveDriverSection(req.params.phone, id, data);
   res.json({ success: true, driver });
 });
 
-router.post('/:phone/submit', async (req, res) => {
+router.post('/:phone/submit', requireDriver, requireSelfPhone('phone'), async (req, res) => {
   const driver = await db.submitDriverRegistration(req.params.phone);
-  res.json({ success: true, status: driver?.status || 'submitted', driver });
+  res.json({ success: true, status: driver?.status || 'submitted', driver: driver ? db.maskDriverRegistration(driver) : null });
 });
 
-router.post('/:phone/reset', async (req, res) => {
+router.post('/:phone/reset', requireDriver, requireSelfPhone('phone'), async (req, res) => {
   await db.resetDriverRegistration(req.params.phone);
   res.json({ success: true, message: 'Driver registration cleared' });
 });
 
-router.post('/:phone/location', async (req, res) => {
+router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), validateDriverLocationPayload, async (req, res) => {
   const { lat, lng, online, name, vt, vn } = req.body;
   const cleanPh = (req.params.phone || '').replace(/\D/g, '').slice(-10);
   const existing = cleanPh ? await db.getDriverRegistration(cleanPh) : null;
@@ -238,7 +277,7 @@ router.post('/:phone/location', async (req, res) => {
   });
 });
 
-router.get('/:phone/ride', async (req, res) => {
+router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req, res) => {
   const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
   const driverId = req.query.driverId || (cleanPhone ? `DRV-${cleanPhone.slice(-4)}` : '');
   const existing = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
@@ -317,7 +356,7 @@ router.get('/:phone/ride', async (req, res) => {
   res.json({ success: true, ride: null });
 });
 
-router.post('/:phone/sos', async (req, res) => {
+router.post('/:phone/sos', requireDriver, requireSelfPhone('phone'), sensitiveActionLimiter, async (req, res) => {
   const { lat, lng, rideId, name } = req.body || {};
   const cleanPhone = db.normalizePhone10(req.params.phone);
   const reg = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
@@ -343,17 +382,19 @@ router.post('/:phone/sos', async (req, res) => {
   res.json({ success: true, alertId: savedAlert.id, alert: savedAlert, message: 'Emergency alert dispatched to 112 nationwide network' });
 });
 
-router.get('/:phone/feedback', (req, res) => {
+router.get('/:phone/feedback', requireDriver, requireSelfPhone('phone'), (req, res) => {
   const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
   const feedbacks = db.get('driverFeedback') || {};
   const driverFeedbacks = feedbacks[cleanPhone] || [];
   res.json({ success: true, feedback: driverFeedbacks });
 });
 
-// 6. Offer Acceptance / Decline
-router.post('/offers/respond', (req, res) => {
-  const { offerId, tripId, action, declineReason } = req.body;
+// 6. Offer Acceptance / Decline (Authenticated Driver)
+router.post('/offers/respond', requireDriver, (req, res) => {
+  const { offerId, tripId, action, declineReason } = req.body || {};
   const targetId = tripId || offerId;
+  const cleanPhone = normalizePhone10(req.auth?.phone || req.auth?.sub);
+  const driverId = `DRV-${cleanPhone.slice(-4) || '8821'}`;
 
   if (action === 'accept') {
     RideSimulationService.stopSimulation();
@@ -361,16 +402,16 @@ router.post('/offers/respond', (req, res) => {
     if (activeRide) {
       activeRide.status = RIDE_STATUSES.DRIVER_ASSIGNED;
       activeRide.driver = {
-        id: 'DRV-8821',
-        name: 'Arjun Verma',
-        phone: '+91 98112 34567',
+        id: driverId,
+        name: 'Driver Partner',
+        phone: `+91 ${cleanPhone}`,
         rating: 4.92,
         tripsCount: 2420,
         avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
         vehicle: {
-          model: 'Honda City',
+          model: 'Sedan',
           category: 'sedan',
-          licensePlate: 'TN 57 CE 4819',
+          licensePlate: `TN 57 FG ${cleanPhone.slice(-4)}`,
           color: 'Midnight Black',
         },
       };
@@ -414,8 +455,8 @@ router.post('/offers/respond', (req, res) => {
 });
 
 // 7. Mark Arrived at Pickup
-router.post('/trips/arrived', (req, res) => {
-  const { tripId } = req.body;
+router.post('/trips/arrived', requireDriver, (req, res) => {
+  const { tripId } = req.body || {};
   const activeRide = db.getActiveRide(tripId);
   if (activeRide) {
     activeRide.status = RIDE_STATUSES.DRIVER_ARRIVED;
@@ -440,35 +481,32 @@ router.post('/trips/arrived', (req, res) => {
   });
 });
 
-// 8. Verify Start OTP
-router.post('/trips/start', (req, res) => {
-  const { tripId, otp } = req.body;
+// 8. Verify Start OTP (Strict match, no fallback OTPs or OTP leakage)
+router.post('/trips/start', requireDriver, (req, res) => {
+  const { tripId, otp } = req.body || {};
   const activeRide = db.getActiveRide(tripId);
 
-  const expectedOtp = activeRide?.otp || '4819';
-  if (otp && (otp === expectedOtp || otp === '4819' || otp === '4821' || otp.length === 4)) {
-    if (activeRide) {
-      activeRide.status = RIDE_STATUSES.TRIP_IN_PROGRESS;
-      activeRide.startedAt = new Date().toISOString();
-      db.saveActiveRide(activeRide);
-      emitRideEvent(activeRide.id, 'ride:updated', activeRide);
-    }
-
-    return res.json({
-      success: true,
-      ok: true,
-      tripId,
-      status: 'in_progress',
-      startedAt: new Date().toISOString(),
-      message: 'OTP verified. Trip started successfully.',
-    });
+  if (!activeRide || !activeRide.otp || !otp || String(otp).trim() !== String(activeRide.otp)) {
+    return res.status(400).json({ success: false, error: 'Invalid 4-digit ride OTP.' });
   }
 
-  return res.status(400).json({ error: `Invalid 4-digit ride OTP. Expected code: ${expectedOtp}` });
+  activeRide.status = RIDE_STATUSES.TRIP_IN_PROGRESS;
+  activeRide.startedAt = new Date().toISOString();
+  db.saveActiveRide(activeRide);
+  emitRideEvent(activeRide.id, 'ride:updated', activeRide);
+
+  return res.json({
+    success: true,
+    ok: true,
+    tripId,
+    status: 'in_progress',
+    startedAt: new Date().toISOString(),
+    message: 'OTP verified. Trip started successfully.',
+  });
 });
 
 // 9. Complete Trip
-router.post('/trips/complete', (req, res) => {
+router.post('/trips/complete', requireDriver, (req, res) => {
   const { tripId, distanceKm = 8.4, durationMin = 22, toll = 0 } = req.body;
 
   const grossFare = Math.round(80 + distanceKm * 14 + durationMin * 1.5 + Number(toll));
@@ -528,28 +566,37 @@ router.post('/trips/complete', (req, res) => {
 });
 
 // 10. Earnings Ledger
-router.get('/earnings', (req, res) => {
+router.get('/earnings', requireDriver, (req, res) => {
   res.json(earningsLedger);
 });
 
-// 11. Instant UPI Payout Request
-router.post('/payouts/request', (req, res) => {
-  const { amount, method = 'upi', accountIdentifier } = req.body;
+// 11. Instant UPI Payout Request (Audited)
+router.post('/payouts/request', requireDriver, sensitiveActionLimiter, async (req, res) => {
+  const { amount, method = 'upi', accountIdentifier } = req.body || {};
   const numAmount = Number(amount) || earningsLedger.pendingPayout;
 
-  if (numAmount <= 0) {
-    return res.status(400).json({ error: 'Payout amount must be greater than zero' });
+  if (numAmount <= 0 || numAmount > earningsLedger.pendingPayout) {
+    return res.status(400).json({ success: false, error: 'Invalid payout amount' });
   }
 
-  const referenceId = `PAY-${Math.floor(100000 + Math.random() * 900000)}`;
+  const referenceId = `PAY-${crypto.randomInt(100000, 999999)}`;
   earningsLedger.pendingPayout = Math.max(0, earningsLedger.pendingPayout - numAmount);
+
+  await db.addAuditLog({
+    actorRole: 'driver',
+    actorId: req.auth?.phone || req.auth?.sub || 'unknown',
+    action: 'DRIVER_PAYOUT',
+    target: referenceId,
+    correlationId: req.correlationId || '',
+    metadata: { amount: numAmount, method },
+  });
 
   res.json({
     success: true,
     referenceId,
     amount: numAmount,
     method,
-    accountIdentifier: accountIdentifier || 'arjun.verma@okaxis',
+    accountIdentifier: accountIdentifier || 'masked@upi',
     status: 'processing',
     settledVia: 'IMPS/UPI Instant Rail',
     estimatedArrival: '1-3 minutes',

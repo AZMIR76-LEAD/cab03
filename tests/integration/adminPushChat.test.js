@@ -8,11 +8,16 @@ import notificationsRoutes from '../../server/routes/notifications.js';
 import rideActionRoutes from '../../server/routes/rideAction.js';
 import { db } from '../../server/db.js';
 import { initSocketServer } from '../../server/services/socketService.js';
+import { getAdminPasscode, issueToken } from '../../server/services/securityService.js';
 
 describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride Chat', () => {
   let server;
   let baseUrl;
+  let adminToken;
+  let driverToken;
+  let passengerToken;
   const testPhone = '9000112233';
+  const testUserId = 'USR-CHAT-101';
   const testRideId = 'RX-CHAT-TEST-101';
   const testToken = 'fcm_test_token_9000112233';
 
@@ -29,17 +34,39 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address();
     baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    // Register test passenger for token lookup
+    if (!db.data.users) db.data.users = {};
+    db.data.users[testUserId] = {
+      id: testUserId,
+      name: 'Ashfar',
+      phone: '+91 98765 11223',
+      email: 'ashfar.test@fgdrivo.com',
+      walletBalance: 0,
+    };
+
+    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatorName: 'Test Supervisor', passcode: getAdminPasscode() }),
+    });
+    const loginJson = await loginRes.json();
+    adminToken = loginJson.token;
+
+    driverToken = issueToken({ role: 'driver', sub: 'DRV-2233', phone: testPhone });
+    passengerToken = issueToken({ role: 'passenger', sub: testUserId, phone: '9876511223' });
   });
 
   after(async () => {
     await db.resetDriverRegistration(testPhone);
     await db.removeDeviceToken(testToken);
     if (db.data?.rideMessages) delete db.data.rideMessages[testRideId];
+    if (db.data?.users) delete db.data.users[testUserId];
     db.removeActiveRide(testRideId);
     if (server) await new Promise((resolve) => server.close(resolve));
   });
 
-  it('rejects unauthenticated /api/admin/overview and allows valid passcode login', async () => {
+  it('rejects unauthenticated /api/admin/overview and allows authenticated admin KPI lookup', async () => {
     const unauth = await fetch(`${baseUrl}/api/admin/overview`);
     assert.strictEqual(unauth.status, 401);
 
@@ -50,17 +77,9 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     });
     assert.strictEqual(badLogin.status, 401);
 
-    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operatorName: 'Test Supervisor', passcode: process.env.ADMIN_PASSCODE || 'DRIVO2026' }),
-    });
-    assert.strictEqual(loginRes.status, 200);
-    const loginJson = await loginRes.json();
-    assert.ok(loginJson.token, 'Admin JWT/HMAC token must be issued');
-
+    assert.ok(adminToken, 'Admin HMAC token must be issued');
     const ovRes = await fetch(`${baseUrl}/api/admin/overview`, {
-      headers: { Authorization: `Bearer ${loginJson.token}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.strictEqual(ovRes.status, 200);
     const ov = await ovRes.json();
@@ -68,30 +87,25 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     assert.ok(typeof ov.kpis.totalDrivers === 'number');
   });
 
-  it('persists driver KYC sections, enforces suspended block, and allows admin re-approval', async () => {
-    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode: process.env.ADMIN_PASSCODE || 'DRIVO2026' }),
-    });
-    const { token } = await loginRes.json();
-    const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  it('persists encrypted driver KYC sections, enforces suspended block, and allows admin re-approval', async () => {
+    const adminHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` };
+    const drvHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${driverToken}` };
 
     await fetch(`${baseUrl}/api/driver/${testPhone}/section`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: drvHeaders,
       body: JSON.stringify({ id: 'prof', data: { name: 'Karthik Test', dob: '1995-05-10' } }),
     });
     await fetch(`${baseUrl}/api/driver/${testPhone}/section`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: drvHeaders,
       body: JSON.stringify({ id: 'city', data: { c: 'Dindigul', vt: 'Sedan', vn: 'TN 57 TT 9999', vd: 'FG DRIVO fleet' } }),
     });
 
     // Admin suspends partner with note
     const suspendRes = await fetch(`${baseUrl}/api/admin/drivers/${testPhone}/decision`, {
       method: 'POST',
-      headers: authHeaders,
+      headers: adminHeaders,
       body: JSON.stringify({ status: 'suspended', note: 'DL renewal check required' }),
     });
     assert.strictEqual(suspendRes.status, 200);
@@ -99,7 +113,7 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     // Suspended driver attempting to go online via location heartbeat must be blocked
     const blockedOnline = await fetch(`${baseUrl}/api/driver/${testPhone}/location`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: drvHeaders,
       body: JSON.stringify({ lat: 10.3673, lng: 77.9803, online: true }),
     });
     assert.strictEqual(blockedOnline.status, 403);
@@ -110,14 +124,14 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     // Admin approves partner -> online succeeds
     const approveRes = await fetch(`${baseUrl}/api/admin/drivers/${testPhone}/decision`, {
       method: 'POST',
-      headers: authHeaders,
+      headers: adminHeaders,
       body: JSON.stringify({ status: 'approved', note: 'Verified' }),
     });
     assert.strictEqual(approveRes.status, 200);
 
     const allowOnline = await fetch(`${baseUrl}/api/driver/${testPhone}/location`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: drvHeaders,
       body: JSON.stringify({ lat: 10.3673, lng: 77.9803, online: true }),
     });
     assert.strictEqual(allowOnline.status, 200);
@@ -125,21 +139,14 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     assert.strictEqual(allowJson.isOnline, true);
   });
 
-  it('registers push notification devices and supports two-way ride chat + SOS resolution', async () => {
-    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode: process.env.ADMIN_PASSCODE || 'DRIVO2026' }),
-    });
-    const { token } = await loginRes.json();
+  it('registers push notification devices for authenticated driver and supports two-way ride chat + SOS resolution', async () => {
+    const drvHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${driverToken}` };
+    const paxHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${passengerToken}` };
 
-    // 1. Register Push Device Token
     const regRes = await fetch(`${baseUrl}/api/notifications/register-device`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: drvHeaders,
       body: JSON.stringify({
-        role: 'driver',
-        phone: testPhone,
         token: testToken,
         platform: 'android_fcm',
         deviceName: 'Pixel Test',
@@ -150,9 +157,9 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
     assert.strictEqual(regJson.success, true);
     assert.ok(regJson.pushStatus.driverDevices >= 1);
 
-    // 2. Two-way Passenger <-> Driver Chat
     db.saveActiveRide({
       id: testRideId,
+      userId: testUserId,
       status: 'driver_assigned',
       pickup: 'Dindigul Junction',
       destination: 'Palani Road',
@@ -165,29 +172,28 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
 
     const pMsg = await fetch(`${baseUrl}/api/ride/${testRideId}/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sender: 'passenger', senderName: 'Ashfar', text: 'Waiting at main entrance' }),
+      headers: paxHeaders,
+      body: JSON.stringify({ text: 'Waiting at main entrance' }),
     });
     assert.strictEqual(pMsg.status, 201);
 
     const dMsg = await fetch(`${baseUrl}/api/ride/${testRideId}/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sender: 'driver', senderName: 'Karthik Test', text: 'Arriving in 1 min' }),
+      headers: drvHeaders,
+      body: JSON.stringify({ text: 'Arriving in 1 min' }),
     });
     assert.strictEqual(dMsg.status, 201);
 
-    const histRes = await fetch(`${baseUrl}/api/ride/${testRideId}/chat`);
+    const histRes = await fetch(`${baseUrl}/api/ride/${testRideId}/chat`, { headers: paxHeaders });
     assert.strictEqual(histRes.status, 200);
     const histJson = await histRes.json();
     assert.strictEqual(histJson.messages.length, 2);
     assert.strictEqual(histJson.messages[0].sender, 'passenger');
     assert.strictEqual(histJson.messages[1].sender, 'driver');
 
-    // 3. Driver 112 SOS -> Admin Resolve
     const sosRes = await fetch(`${baseUrl}/api/driver/${testPhone}/sos`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: drvHeaders,
       body: JSON.stringify({ lat: 10.365, lng: 77.971, rideId: testRideId }),
     });
     assert.strictEqual(sosRes.status, 200);
@@ -196,7 +202,7 @@ describe('Integration Tests: Fleet Admin KYC, Push Registration & Two-Way Ride C
 
     const resolveRes = await fetch(`${baseUrl}/api/admin/sos/${sosJson.alertId}/resolve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
       body: JSON.stringify({ note: 'Test SOS cleared' }),
     });
     assert.strictEqual(resolveRes.status, 200);

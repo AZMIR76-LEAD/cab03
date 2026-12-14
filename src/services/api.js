@@ -1,8 +1,10 @@
 import { Capacitor } from '@capacitor/core';
 
 // Resolve backend server origin dynamically:
+// Production release builds enforce locked HTTPS origin and ignore client-tampered URLs.
 export const getServerBase = () => {
-  if (typeof localStorage !== 'undefined') {
+  const isDev = Boolean(import.meta.env?.DEV);
+  if (isDev && typeof localStorage !== 'undefined') {
     const custom = localStorage.getItem('fg_backend_url');
     if (custom) return custom.replace(/\/+$/, '');
   }
@@ -10,9 +12,9 @@ export const getServerBase = () => {
     if (import.meta.env.VITE_API_URL) {
       return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
     }
-    return 'http://10.19.111.166:5000';
+    return isDev ? 'http://10.19.111.166:5000' : 'https://fg-drivo-api-production.up.railway.app';
   }
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  if (isDev && typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
     return window.location.port === '5000' ? '' : 'http://127.0.0.1:5000';
   }
   return '';
@@ -85,6 +87,8 @@ export const RideXAPI = {
     method: 'POST',
     body: JSON.stringify({ phone, otp, name, email, mode }),
   }),
+
+  logout: () => request('/auth/logout', { method: 'POST' }),
 
   // User Profile
   getProfile: () => request('/user/profile'),

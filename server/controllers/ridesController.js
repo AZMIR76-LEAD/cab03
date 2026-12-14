@@ -59,9 +59,9 @@ export class RidesController {
       riderPhone,
     } = req.body;
 
-    const currentUser = (await db.getUserFromReq(req)) || db.get('user');
-    const finalRiderName = riderName || currentUser?.name || 'Passenger';
-    const finalRiderPhone = riderPhone || currentUser?.phone || '+91 98765 11223';
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    const finalRiderName = currentUser?.name || riderName || 'Passenger';
+    const finalRiderPhone = currentUser?.phone || riderPhone || '';
     const userId = currentUser ? currentUser.id : null;
 
     // Calculate real road distance and traffic duration
@@ -199,18 +199,25 @@ export class RidesController {
 
   static async getActiveRide(req, res) {
     const { rideId } = req.query;
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+
     let activeRide = null;
     if (rideId) {
-      activeRide = db.getActiveRide(rideId);
+      const candidate = db.getActiveRide(rideId);
+      if (candidate && candidate.userId && candidate.userId !== currentUser.id) {
+        throw new ApiError('Forbidden: you cannot access another passenger ride.', 403);
+      }
+      if (candidate && candidate.userId === currentUser.id) {
+        activeRide = candidate;
+      }
     } else {
-      const currentUser = await db.getUserFromReq(req);
-      if (currentUser && currentUser.id) {
-        const allRides = db.getAllActiveRides();
-        activeRide = allRides.find((r) => r.userId === currentUser.id && r.status !== 'Completed' && r.status !== 'cancelled') || null;
-      }
-      if (!activeRide && (!currentUser || !currentUser.id)) {
-        activeRide = db.getActiveRide();
-      }
+      const allRides = db.getAllActiveRides();
+      activeRide = allRides.find(
+        (r) => r.userId === currentUser.id && r.status !== 'Completed' && r.status !== 'cancelled'
+      ) || null;
     }
     return res.json({
       active: !!activeRide,
@@ -219,6 +226,9 @@ export class RidesController {
   }
 
   static advanceSimulation(req, res) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ApiError('Simulation endpoint is disabled in production.', 403);
+    }
     const updatedRide = RideSimulationService.advanceManual();
     if (!updatedRide) {
       throw new ApiError('No active ride found to advance.', 404);
@@ -230,22 +240,23 @@ export class RidesController {
     });
   }
 
-  static cancelRide(req, res) {
+  static async cancelRide(req, res) {
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
     const { rideId } = req.body || req.query || {};
-    if (rideId) {
-      const ride = db.getActiveRide(rideId);
-      if (ride) {
-        ride.status = 'cancelled';
-        emitRideEvent(rideId, 'ride:cancelled', { rideId, id: rideId, message: 'Ride cancelled' });
+    const target = rideId
+      ? db.getActiveRide(rideId)
+      : db.getAllActiveRides().find((r) => r.userId === currentUser.id);
+
+    if (target) {
+      if (target.userId && target.userId !== currentUser.id) {
+        throw new ApiError('Forbidden: cannot cancel another passenger ride.', 403);
       }
-      db.removeActiveRide(rideId);
-    } else {
-      RideSimulationService.cancel();
-      const current = db.getActiveRide();
-      if (current && current.id) {
-        emitRideEvent(current.id, 'ride:cancelled', { rideId: current.id, id: current.id, message: 'Ride cancelled' });
-        db.removeActiveRide(current.id);
-      }
+      target.status = 'cancelled';
+      emitRideEvent(target.id, 'ride:cancelled', { rideId: target.id, id: target.id, message: 'Ride cancelled' });
+      db.removeActiveRide(target.id);
     }
     return res.json({
       success: true,
@@ -253,12 +264,19 @@ export class RidesController {
     });
   }
 
-  static rateRide(req, res) {
+  static async rateRide(req, res) {
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
     const { id } = req.params;
     const { stars = 5, feedbackTags = [], comment = '' } = req.body;
     const activeRide = db.getActiveRide(id);
 
     if (activeRide && activeRide.id === id) {
+      if (activeRide.userId && activeRide.userId !== currentUser.id) {
+        throw new ApiError('Forbidden: cannot rate another passenger ride.', 403);
+      }
       activeRide.ratingGiven = stars;
       activeRide.feedbackTags = feedbackTags;
       activeRide.comment = comment;
@@ -317,8 +335,11 @@ export class RidesController {
 
   static async getRideHistory(req, res) {
     const { status } = req.query;
-    const currentUser = (await db.getUserFromReq(req)) || db.get('user');
-    const userId = currentUser ? currentUser.id : null;
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+    const userId = currentUser.id;
 
     if (db.isPostgresConnected && db.pgPool && userId) {
       try {
@@ -362,13 +383,17 @@ export class RidesController {
     return res.json({ rides: userRides });
   }
 
-  static getReceipt(req, res) {
+  static async getReceipt(req, res) {
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
     const { id } = req.params;
-    const rides = db.get('rides');
-    const ride = rides.find((r) => r.id === id) || rides[0];
+    const rides = db.get('rides') || [];
+    const ride = rides.find((r) => r.id === id && (!r.userId || r.userId === currentUser.id));
 
     if (!ride) {
-      throw new ApiError('Trip receipt not found for ID: ' + id, 404);
+      throw new ApiError('Trip receipt not found for this account: ' + id, 404);
     }
 
     return res.json({

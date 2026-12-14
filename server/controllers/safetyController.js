@@ -6,13 +6,17 @@ import { PushService } from '../services/pushService.js';
 
 export class SafetyController {
   static getEmergencyContacts(req, res) {
-    const contacts = db.get('emergencyContacts') || [];
+    const userId = req.authUser?.id || req.auth?.sub;
+    if (!userId) throw new ApiError('Authentication required.', 401);
+    const contacts = db.getUserContacts(userId);
     return res.json({ contacts });
   }
 
   static addEmergencyContact(req, res) {
+    const userId = req.authUser?.id || req.auth?.sub;
+    if (!userId) throw new ApiError('Authentication required.', 401);
     const { name, phone, relation = 'Family', shareLive = true } = req.body;
-    const contacts = db.get('emergencyContacts') || [];
+    const contacts = db.getUserContacts(userId);
 
     const newContact = {
       id: 'em-' + Date.now(),
@@ -23,7 +27,7 @@ export class SafetyController {
     };
 
     contacts.push(newContact);
-    db.set('emergencyContacts', contacts);
+    db.saveUserContacts(userId, contacts);
 
     return res.status(201).json({
       success: true,
@@ -33,8 +37,10 @@ export class SafetyController {
   }
 
   static deleteEmergencyContact(req, res) {
+    const userId = req.authUser?.id || req.auth?.sub;
+    if (!userId) throw new ApiError('Authentication required.', 401);
     const { id } = req.params;
-    const contacts = db.get('emergencyContacts') || [];
+    const contacts = db.getUserContacts(userId);
     const exists = contacts.some((c) => c.id === id);
 
     if (!exists) {
@@ -42,7 +48,7 @@ export class SafetyController {
     }
 
     const filtered = contacts.filter((c) => c.id !== id);
-    db.set('emergencyContacts', filtered);
+    db.saveUserContacts(userId, filtered);
 
     return res.json({
       success: true,
@@ -51,9 +57,11 @@ export class SafetyController {
   }
 
   static async triggerSos(req, res) {
-    const activeRide = db.get('activeRide');
-    const currentUser = (await db.getUserFromReq(req)) || db.get('user');
-    const contacts = db.get('emergencyContacts') || [];
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser) throw new ApiError('Authentication required.', 401);
+    const userRides = db.getAllActiveRides().filter((r) => r.userId === currentUser.id);
+    const activeRide = userRides[0] || null;
+    const contacts = db.getUserContacts(currentUser.id);
 
     const savedAlert = await db.addSosAlert({
       actorType: 'passenger',

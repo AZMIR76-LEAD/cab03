@@ -3,6 +3,16 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import pg from 'pg';
+import {
+  encryptSensitive,
+  decryptSensitive,
+  maskAadhaar,
+  maskPan,
+  maskDl,
+  maskBankAccount,
+  maskUpi,
+  verifyToken,
+} from './services/securityService.js';
 const { Pool } = pg;
 
 const __filename = fileURLToPath(import.meta.url);
@@ -243,6 +253,11 @@ export const initialSeedData = {
   deviceTokens: [],
   rideMessages: {},
   sosAlerts: [],
+  revokedTokens: {},
+  auditLogs: [],
+  userWallets: {},
+  userPlaces: {},
+  userContacts: {},
 };
 
 class DatabaseManager {
@@ -264,12 +279,20 @@ class DatabaseManager {
     }
 
     try {
+      const isLocalPg = connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+      const sslConfig = isLocalPg
+        ? false
+        : process.env.PG_SSL_CA
+          ? { ca: process.env.PG_SSL_CA, rejectUnauthorized: true }
+          : { rejectUnauthorized: process.env.PG_STRICT_SSL === 'true' };
+
       this.pgPool = new Pool({
         connectionString,
-        ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false },
+        ssl: sslConfig,
         max: 10,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
+        statement_timeout: 8000,
       });
 
       const client = await this.pgPool.connect();
@@ -394,6 +417,24 @@ class DatabaseManager {
           resolved_at TIMESTAMP WITH TIME ZONE
         );
 
+        CREATE TABLE IF NOT EXISTS revoked_tokens (
+          jti VARCHAR(96) PRIMARY KEY,
+          expires_at BIGINT NOT NULL,
+          revoked_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id VARCHAR(64) PRIMARY KEY,
+          actor_role VARCHAR(32) NOT NULL,
+          actor_id VARCHAR(128) NOT NULL,
+          action VARCHAR(80) NOT NULL,
+          target VARCHAR(128),
+          status VARCHAR(32) DEFAULT 'success',
+          correlation_id VARCHAR(64),
+          metadata JSONB DEFAULT '{}'::jsonb,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
         ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
         UPDATE users SET wallet_balance = 0.00 WHERE (wallet_balance = 250.00 OR wallet_balance = 195.00) AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id AND transactions.type = 'credit');
 
@@ -433,49 +474,49 @@ class DatabaseManager {
   async getUserFromReq(req) {
     try {
       const authHeader = req?.headers?.authorization || '';
-      if (authHeader.startsWith('Bearer ')) {
-        const token = authHeader.slice(7).trim();
-        if (token.startsWith('fg_token_live_')) {
-          const payload = token.replace('fg_token_live_', '');
-          const decoded = Buffer.from(payload, 'base64').toString('utf-8');
-          const phone = decoded.split('_')[0];
-          if (phone) {
-            const rawDigits = phone.replace(/[^0-9]/g, '');
-            const tenDigits = rawDigits.slice(-10);
-            if (this.pgPool && this.isPostgresConnected) {
-              const res = await this.pgPool.query(
-                `SELECT * FROM users WHERE phone = $1 OR RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = $2 LIMIT 1`,
-                [phone, tenDigits]
-              );
-              if (res.rows.length > 0) {
-                const row = res.rows[0];
-                return {
-                  id: row.id,
-                  phone: row.phone,
-                  name: row.name || 'Passenger',
-                  greetingName: row.greeting_name || row.name?.split(' ')[0] || 'Passenger',
-                  email: row.email,
-                  rating: parseFloat(row.rating) || 5.0,
-                  walletBalance: parseFloat(row.wallet_balance) || 0.0,
-                  totalRides: row.total_rides || 0,
-                  avatar: row.avatar,
-                };
-              }
-            }
+      if (!authHeader.startsWith('Bearer ')) return null;
+      const token = authHeader.slice(7).trim();
+      const claims = verifyToken(token, {
+        expectedRoles: ['passenger'],
+        isRevoked: (jti) => this.isTokenRevoked(jti),
+      });
+      if (!claims) return null;
+      return await this.findUserByIdOrPhone(claims.sub, claims.phone);
+    } catch {
+      return null;
+    }
+  }
 
-            // Local user store lookup by phone / ID for concurrent tab isolation
-            if (this.data.users) {
-              const match = this.data.users[tenDigits] || this.data.users[phone] || Object.values(this.data.users).find((u) => {
-                const uDigits = (u.phone || '').replace(/[^0-9]/g, '').slice(-10);
-                return uDigits === tenDigits;
-              });
-              if (match) return match;
-            }
-          }
+  async findUserByIdOrPhone(id, phone) {
+    if (id && this.data.users && this.data.users[id]) {
+      return this.data.users[id];
+    }
+    if (phone) {
+      const found = await this.findUserByPhone(phone);
+      if (found) return found;
+    }
+    if (id && this.pgPool && this.isPostgresConnected) {
+      try {
+        const res = await this.pgPool.query('SELECT * FROM users WHERE id = $1 LIMIT 1', [id]);
+        if (res.rows.length > 0) {
+          const row = res.rows[0];
+          return {
+            id: row.id,
+            phone: row.phone,
+            name: row.name || 'Passenger',
+            greetingName: row.greeting_name || row.name?.split(' ')[0] || 'Passenger',
+            email: row.email,
+            rating: parseFloat(row.rating) || 5.0,
+            walletBalance: parseFloat(row.wallet_balance) || 0.0,
+            totalRides: row.total_rides || 0,
+            avatar: row.avatar,
+          };
         }
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] findUserByIdOrPhone error:', err.message);
       }
-    } catch (e) {}
-    return this.data.user || null;
+    }
+    return null;
   }
 
   async findUserByPhone(phone) {
@@ -876,6 +917,25 @@ class DatabaseManager {
         resolvedAt: row.resolved_at ? new Date(row.resolved_at).toISOString() : null,
       }));
 
+      // Load revoked tokens (not yet expired)
+      const revRes = await this.pgPool.query('SELECT jti, expires_at FROM revoked_tokens WHERE expires_at > $1', [Date.now()]);
+      this.data.revokedTokens = {};
+      revRes.rows.forEach((r) => { this.data.revokedTokens[r.jti] = Number(r.expires_at); });
+
+      // Load recent audit logs
+      const audRes = await this.pgPool.query('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200');
+      this.data.auditLogs = audRes.rows.map((r) => ({
+        id: r.id,
+        actorRole: r.actor_role,
+        actorId: r.actor_id,
+        action: r.action,
+        target: r.target,
+        status: r.status,
+        correlationId: r.correlation_id,
+        metadata: r.metadata || {},
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+      }));
+
       console.log('\x1b[32m[PostgreSQL Engine]\x1b[0m State synchronized from cloud database.');
     } catch (err) {
       console.warn('\x1b[33m[PostgreSQL Engine]\x1b[0m Sync warning:', err.message);
@@ -1097,6 +1157,11 @@ class DatabaseManager {
       if (!Array.isArray(this.data.deviceTokens)) this.data.deviceTokens = [];
       if (!this.data.rideMessages) this.data.rideMessages = {};
       if (!Array.isArray(this.data.sosAlerts)) this.data.sosAlerts = [];
+      if (!this.data.revokedTokens) this.data.revokedTokens = {};
+      if (!Array.isArray(this.data.auditLogs)) this.data.auditLogs = [];
+      if (!this.data.userWallets) this.data.userWallets = {};
+      if (!this.data.userPlaces) this.data.userPlaces = {};
+      if (!this.data.userContacts) this.data.userContacts = {};
     } catch (err) {
       console.warn('[DB Engine] Using fallback in-memory store:', err.message);
       this.data = { ...initialSeedData };
@@ -1106,6 +1171,11 @@ class DatabaseManager {
       if (!Array.isArray(this.data.deviceTokens)) this.data.deviceTokens = [];
       if (!this.data.rideMessages) this.data.rideMessages = {};
       if (!Array.isArray(this.data.sosAlerts)) this.data.sosAlerts = [];
+      if (!this.data.revokedTokens) this.data.revokedTokens = {};
+      if (!Array.isArray(this.data.auditLogs)) this.data.auditLogs = [];
+      if (!this.data.userWallets) this.data.userWallets = {};
+      if (!this.data.userPlaces) this.data.userPlaces = {};
+      if (!this.data.userContacts) this.data.userContacts = {};
     }
   }
 
@@ -1214,13 +1284,203 @@ class DatabaseManager {
       this.data.driverRegistrations[cleanPhone] = driver;
     }
     if (!driver.D) driver.D = {};
-    driver.D[sectionId] = sectionData;
+
+    // Encrypt highly sensitive KYC & bank identifiers at rest using AES-256-GCM
+    const securedData = { ...(sectionData || {}) };
+    if (sectionId === 'id') {
+      if (securedData.aad) securedData.aad = encryptSensitive(securedData.aad);
+      if (securedData.pan) securedData.pan = encryptSensitive(securedData.pan);
+    } else if (sectionId === 'dl') {
+      if (securedData.num) securedData.num = encryptSensitive(securedData.num);
+    } else if (sectionId === 'bank') {
+      if (securedData.acc) securedData.acc = encryptSensitive(securedData.acc);
+      if (securedData.upi) securedData.upi = encryptSensitive(securedData.upi);
+    }
+
+    driver.D[sectionId] = securedData;
     this.save();
     await this.syncDriverRegistrationToPostgres(cleanPhone, driver);
     if (sectionId === 'prof' || sectionId === 'city') {
       await this.syncDriverProfileToPostgres(cleanPhone, driver);
     }
-    return driver;
+    return this.maskDriverRegistration(driver);
+  }
+
+  maskDriverRegistration(record) {
+    if (!record) return null;
+    const d = record.D || {};
+    const outD = { ...d };
+    if (d.id) {
+      outD.id = {
+        ...d.id,
+        ...(d.id.aad ? { aad: maskAadhaar(d.id.aad) } : {}),
+        ...(d.id.pan ? { pan: maskPan(d.id.pan) } : {}),
+      };
+    }
+    if (d.dl) {
+      outD.dl = {
+        ...d.dl,
+        ...(d.dl.num ? { num: maskDl(d.dl.num) } : {}),
+      };
+    }
+    if (d.bank) {
+      outD.bank = {
+        ...d.bank,
+        ...(d.bank.acc ? { acc: maskBankAccount(d.bank.acc) } : {}),
+        ...(d.bank.upi ? { upi: maskUpi(d.bank.upi) } : {}),
+      };
+    }
+    return { ...record, D: outD };
+  }
+
+  decryptDriverRegistration(record) {
+    if (!record) return null;
+    const d = record.D || {};
+    const outD = { ...d };
+    if (d.id) {
+      outD.id = {
+        ...d.id,
+        ...(d.id.aad ? { aad: decryptSensitive(d.id.aad) } : {}),
+        ...(d.id.pan ? { pan: decryptSensitive(d.id.pan) } : {}),
+      };
+    }
+    if (d.dl) {
+      outD.dl = {
+        ...d.dl,
+        ...(d.dl.num ? { num: decryptSensitive(d.dl.num) } : {}),
+      };
+    }
+    if (d.bank) {
+      outD.bank = {
+        ...d.bank,
+        ...(d.bank.acc ? { acc: decryptSensitive(d.bank.acc) } : {}),
+        ...(d.bank.upi ? { upi: decryptSensitive(d.bank.upi) } : {}),
+      };
+    }
+    return { ...record, D: outD };
+  }
+
+  isTokenRevoked(jti) {
+    if (!jti || !this.data.revokedTokens) return false;
+    const exp = this.data.revokedTokens[jti];
+    if (!exp) return false;
+    if (Date.now() > Number(exp)) {
+      delete this.data.revokedTokens[jti];
+      return false;
+    }
+    return true;
+  }
+
+  async revokeToken(jti, exp = Date.now() + 24 * 60 * 60 * 1000) {
+    if (!jti) return;
+    if (!this.data.revokedTokens) this.data.revokedTokens = {};
+    this.data.revokedTokens[jti] = Number(exp);
+    // Prune expired entries opportunistically
+    const now = Date.now();
+    for (const [k, v] of Object.entries(this.data.revokedTokens)) {
+      if (now > Number(v)) delete this.data.revokedTokens[k];
+    }
+    this.save();
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO revoked_tokens (jti, expires_at) VALUES ($1, $2) ON CONFLICT (jti) DO NOTHING`,
+          [jti, Number(exp)]
+        );
+        await this.pgPool.query('DELETE FROM revoked_tokens WHERE expires_at < $1', [now]);
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] revokeToken warning:', err.message);
+      }
+    }
+  }
+
+  async addAuditLog({ actorRole = 'system', actorId = 'unknown', action, target = '', status = 'success', correlationId = '', metadata = {} }) {
+    if (!action) return null;
+    if (!Array.isArray(this.data.auditLogs)) this.data.auditLogs = [];
+    const entry = {
+      id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      actorRole,
+      actorId: String(actorId),
+      action,
+      target: String(target || ''),
+      status,
+      correlationId: String(correlationId || ''),
+      metadata: metadata || {},
+      createdAt: new Date().toISOString(),
+    };
+    this.data.auditLogs.unshift(entry);
+    if (this.data.auditLogs.length > 500) this.data.auditLogs.length = 500;
+    this.save();
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO audit_logs (id, actor_role, actor_id, action, target, status, correlation_id, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [entry.id, entry.actorRole, entry.actorId, entry.action, entry.target, entry.status, entry.correlationId, JSON.stringify(entry.metadata)]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] addAuditLog warning:', err.message);
+      }
+    }
+    return entry;
+  }
+
+  getAuditLogs(limit = 100) {
+    return (this.data.auditLogs || []).slice(0, limit);
+  }
+
+  getUserWallet(userId) {
+    if (!userId) return { balance: 0, paymentMethods: [], transactions: [] };
+    if (!this.data.userWallets) this.data.userWallets = {};
+    if (!this.data.userWallets[userId]) {
+      this.data.userWallets[userId] = {
+        balance: 0,
+        cashbackEarned: 0,
+        paymentMethods: JSON.parse(JSON.stringify(initialSeedData.wallet.paymentMethods || [])),
+        transactions: [],
+      };
+      this.save();
+    }
+    return this.data.userWallets[userId];
+  }
+
+  saveUserWallet(userId, walletObj) {
+    if (!userId || !walletObj) return;
+    if (!this.data.userWallets) this.data.userWallets = {};
+    this.data.userWallets[userId] = walletObj;
+    this.save();
+  }
+
+  getUserPlaces(userId) {
+    if (!userId) return [];
+    if (!this.data.userPlaces) this.data.userPlaces = {};
+    if (!this.data.userPlaces[userId]) {
+      this.data.userPlaces[userId] = [];
+    }
+    return this.data.userPlaces[userId];
+  }
+
+  saveUserPlaces(userId, places) {
+    if (!userId) return;
+    if (!this.data.userPlaces) this.data.userPlaces = {};
+    this.data.userPlaces[userId] = places;
+    this.save();
+  }
+
+  getUserContacts(userId) {
+    if (!userId) return [];
+    if (!this.data.userContacts) this.data.userContacts = {};
+    if (!this.data.userContacts[userId]) {
+      this.data.userContacts[userId] = [];
+    }
+    return this.data.userContacts[userId];
+  }
+
+  saveUserContacts(userId, contacts) {
+    if (!userId) return;
+    if (!this.data.userContacts) this.data.userContacts = {};
+    this.data.userContacts[userId] = contacts;
+    this.save();
   }
 
   async submitDriverRegistration(phone) {

@@ -72,6 +72,7 @@ describe('Integration Tests: Concurrent Multi-Passenger Isolation & Decline Logi
     // 4. Polling for driver should skip declined Ride 1 and return Ride 2
     const allRides = db.getAllActiveRides();
     const candidate = allRides.find((r) => {
+      if (r.id !== ride1Id && r.id !== ride2Id) return false;
       if (r.status !== RIDE_STATUSES.FINDING_DRIVER && r.status !== 'offered') return false;
       if (Array.isArray(r.declinedBy) && r.declinedBy.includes(driverPhone)) return false;
       return true;

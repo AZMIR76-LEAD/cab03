@@ -15,6 +15,20 @@ const FILES = [
   'login-city-car.jpg',
 ];
 
+function copyDirRecursive(srcDir, destDir) {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, destPath);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
 fs.mkdirSync(driverDist, { recursive: true });
 for (const file of FILES) {
   const src = path.join(driverSrc, file);
@@ -23,17 +37,9 @@ for (const file of FILES) {
     fs.copyFileSync(src, dest);
   }
 }
+copyDirRecursive(path.join(driverSrc, 'vendor'), path.join(driverDist, 'vendor'));
 
 const adminSrc = path.join(rootDir, 'admin');
 const adminDist = path.join(rootDir, 'dist', 'admin');
-if (fs.existsSync(adminSrc)) {
-  fs.mkdirSync(adminDist, { recursive: true });
-  for (const file of fs.readdirSync(adminSrc)) {
-    const src = path.join(adminSrc, file);
-    const dest = path.join(adminDist, file);
-    if (fs.statSync(src).isFile()) {
-      fs.copyFileSync(src, dest);
-    }
-  }
-}
-console.log('[postbuild] Synced driver and admin static assets to dist');
+copyDirRecursive(adminSrc, adminDist);
+console.log('[postbuild] Synced driver and admin static assets (including vendored Leaflet) to dist');

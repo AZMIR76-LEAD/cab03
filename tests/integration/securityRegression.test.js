@@ -1,0 +1,354 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
+import http from 'http';
+import express from 'express';
+import { io as ioClient } from 'socket.io-client';
+import authRoutes from '../../server/routes/auth.js';
+import adminRoutes from '../../server/routes/admin.js';
+import driverRoutes from '../../server/routes/driver.js';
+import walletRoutes from '../../server/routes/wallet.js';
+import ridesRoutes from '../../server/routes/rides.js';
+import rideActionRoutes from '../../server/routes/rideAction.js';
+import notificationsRoutes from '../../server/routes/notifications.js';
+import routesRoutes from '../../server/routes/routes.js';
+import { errorHandler } from '../../server/middleware/errorHandler.js';
+import { db } from '../../server/db.js';
+import { initSocketServer } from '../../server/services/socketService.js';
+import {
+  assertProductionSecurityReady,
+  issueToken,
+  isEncryptedValue,
+  verifyToken,
+} from '../../server/services/securityService.js';
+
+describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits & Socket Isolation', () => {
+  let server;
+  let baseUrl;
+  const userA = { id: 'USR-SEC-A', name: 'Alice Sec', phone: '9111111111', email: 'alice@fgdrivo.com' };
+  const userB = { id: 'USR-SEC-B', name: 'Bob Sec', phone: '9222222222', email: 'bob@fgdrivo.com' };
+  const driverA = '9333333333';
+  const driverB = '9444444444';
+  const rideAId = 'RX-SEC-RIDE-A';
+
+  let tokenUserA;
+  let tokenUserB;
+  let tokenDriverA;
+  let tokenDriverB;
+  let tokenAdmin;
+
+  before(async () => {
+    const app = express();
+    app.use(express.json({ limit: '2mb' }));
+    app.use('/api/auth', authRoutes);
+    app.use('/api/admin', adminRoutes);
+    app.use('/api/driver', driverRoutes);
+    app.use('/api/wallet', walletRoutes);
+    app.use('/api/rides', ridesRoutes);
+    app.use('/api/ride', rideActionRoutes);
+    app.use('/api/notifications', notificationsRoutes);
+    app.use('/api/routes', routesRoutes);
+    app.use(errorHandler);
+
+    server = http.createServer(app);
+    initSocketServer(server);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    if (!db.data.users) db.data.users = {};
+    db.data.users[userA.id] = userA;
+    db.data.users[userB.id] = userB;
+    tokenUserA = issueToken({ role: 'passenger', sub: userA.id, phone: userA.phone });
+    tokenUserB = issueToken({ role: 'passenger', sub: userB.id, phone: userB.phone });
+    tokenDriverA = issueToken({ role: 'driver', sub: 'DRV-3333', phone: driverA });
+    tokenDriverB = issueToken({ role: 'driver', sub: 'DRV-4444', phone: driverB });
+    tokenAdmin = issueToken({ role: 'admin', sub: 'admin:sec', operatorName: 'SecOps' });
+
+    db.saveActiveRide({
+      id: rideAId,
+      userId: userA.id,
+      status: 'driver_assigned',
+      pickup: 'Dindigul Junction',
+      destination: 'Palani Road',
+      riderName: userA.name,
+      riderPhone: `+91 ${userA.phone}`,
+      driver: { id: 'DRV-3333', name: 'Driver A', phone: `+91 ${driverA}` },
+      fare: 210,
+      otp: '9876',
+    });
+  });
+
+  after(async () => {
+    await db.resetDriverRegistration(driverA);
+    await db.resetDriverRegistration(driverB);
+    if (db.data?.users) {
+      delete db.data.users[userA.id];
+      delete db.data.users[userB.id];
+    }
+    if (db.data?.userWallets) {
+      delete db.data.userWallets[userA.id];
+      delete db.data.userWallets[userB.id];
+    }
+    db.removeActiveRide(rideAId);
+    if (server) await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('rejects missing, tampered, expired, wrong-type, and revoked tokens', async () => {
+    // Missing token -> 401
+    const rMissing = await fetch(`${baseUrl}/api/wallet`);
+    assert.strictEqual(rMissing.status, 401);
+
+    // Unsigned legacy/forged base64 token -> 401
+    const forgedLegacy = `fg_token_live_${Buffer.from('9111111111_demo').toString('base64')}`;
+    const rForged = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${forgedLegacy}` } });
+    assert.strictEqual(rForged.status, 401);
+
+    // Tampered token signature -> 401
+    const parts = tokenUserA.split('.');
+    const tampered = `${parts[0]}.${parts[1]}.tamperedsig`;
+    const rTampered = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${tampered}` } });
+    assert.strictEqual(rTampered.status, 401);
+
+    // Expired token -> 401
+    const expired = issueToken({ role: 'passenger', sub: userA.id, phone: userA.phone, ttlMs: -5000 });
+    assert.strictEqual(verifyToken(expired), null);
+    const rExpired = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${expired}` } });
+    assert.strictEqual(rExpired.status, 401);
+
+    // Wrong-role token (driver accessing passenger wallet / customer accessing admin) -> 401
+    const rWrongRole1 = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${tokenDriverA}` } });
+    assert.strictEqual(rWrongRole1.status, 401);
+    const rWrongRole2 = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Authorization: `Bearer ${tokenUserA}` } });
+    assert.strictEqual(rWrongRole2.status, 401);
+
+    // Logout revokes token immediately -> reuse rejected with 401
+    const tempTok = issueToken({ role: 'passenger', sub: userA.id, phone: userA.phone });
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tempTok}` },
+    });
+    assert.strictEqual(logoutRes.status, 200);
+    const afterLogout = await fetch(`${baseUrl}/api/wallet`, {
+      headers: { Authorization: `Bearer ${tempTok}` },
+    });
+    assert.strictEqual(afterLogout.status, 401);
+  });
+
+  it('rejects social login without a valid signed idToken and rejects invalid OTPs', async () => {
+    const rSocialNoToken = await fetch(`${baseUrl}/api/auth/social-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@fgdrivo.com', provider: 'google' }),
+    });
+    assert.strictEqual(rSocialNoToken.status, 401);
+
+    const rSocialBadToken = await fetch(`${baseUrl}/api/auth/social-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'not.a.validjwt', provider: 'google' }),
+    });
+    assert.strictEqual(rSocialBadToken.status, 401);
+
+    const rBadOtpDriver = await fetch(`${baseUrl}/api/driver/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: driverA, code: '0000' }),
+    });
+    assert.strictEqual(rBadOtpDriver.status, 401);
+    const driverErrJson = await rBadOtpDriver.json();
+    assert.strictEqual(driverErrJson.success, false);
+    assert.strictEqual(driverErrJson.token, undefined);
+  });
+
+  it('prevents IDOR across users, drivers, KYC, wallet, rides, and chat', async () => {
+    // User B cannot read User A ride or chat -> 403
+    const bRide = await fetch(`${baseUrl}/api/rides/active?rideId=${rideAId}`, {
+      headers: { Authorization: `Bearer ${tokenUserB}` },
+    });
+    assert.strictEqual(bRide.status, 403);
+
+    const bChat = await fetch(`${baseUrl}/api/ride/${rideAId}/chat`, {
+      headers: { Authorization: `Bearer ${tokenUserB}` },
+    });
+    assert.strictEqual(bChat.status, 403);
+
+    // Driver B cannot access Driver A KYC or ride actions -> 403
+    const drvCrossKyc = await fetch(`${baseUrl}/api/driver/${driverA}`, {
+      headers: { Authorization: `Bearer ${tokenDriverB}` },
+    });
+    assert.strictEqual(drvCrossKyc.status, 403);
+
+    const drvCrossStart = await fetch(`${baseUrl}/api/ride/${rideAId}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenDriverB}` },
+      body: JSON.stringify({ otp: '9876' }),
+    });
+    assert.strictEqual(drvCrossStart.status, 403);
+
+    // Wallet isolation: topup on User A does not affect User B
+    await fetch(`${baseUrl}/api/wallet/topup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+      body: JSON.stringify({ amount: 500, upiId: 'alice@okaxis' }),
+    });
+    const wBRes = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${tokenUserB}` } });
+    const wBJson = await wBRes.json();
+    assert.strictEqual(wBJson.balance, 0);
+
+    // Public user cannot trigger /api/notifications/test -> 401/403
+    const unauthPushTest = await fetch(`${baseUrl}/api/notifications/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'hi', body: 'hi' }),
+    });
+    assert.strictEqual(unauthPushTest.status, 401);
+  });
+
+  it('rejects unauthenticated or unauthorized Socket.IO connections and room joins', async () => {
+    // 1. Unauthenticated connection rejected
+    await assert.rejects(
+      () =>
+        new Promise((resolve, reject) => {
+          const s = ioClient(baseUrl, { transports: ['websocket'], reconnection: false, timeout: 2000 });
+          s.on('connect', () => { s.close(); resolve('connected'); });
+          s.on('connect_error', (err) => { s.close(); reject(err); });
+        })
+    );
+
+    // 2. Passenger cannot subscribe to admins or User A's ride when using User B's token
+    const errEvent = await new Promise((resolve) => {
+      const s = ioClient(baseUrl, {
+        auth: { token: tokenUserB },
+        transports: ['websocket'],
+        reconnection: false,
+      });
+      s.on('connect', () => {
+        s.emit('admin:subscribe');
+      });
+      s.on('socket:error', (payload) => {
+        s.close();
+        resolve(payload);
+      });
+    });
+    assert.ok(errEvent?.error?.includes('Forbidden'));
+  });
+
+  it('rejects invalid/SVG/oversized uploads, raw PAN/CVV submissions, and encrypts KYC at rest', async () => {
+    const drvHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenDriverA}` };
+
+    // SVG upload rejected (400)
+    const svgRes = await fetch(`${baseUrl}/api/driver/${driverA}/section`, {
+      method: 'POST',
+      headers: drvHeaders,
+      body: JSON.stringify({
+        id: 'photo',
+        data: { p: `data:image/svg+xml;base64,${Buffer.from('<svg onload="alert(1)"/>').toString('base64')}` },
+      }),
+    });
+    assert.strictEqual(svgRes.status, 400);
+
+    // Spoofed JPEG header (non-JPEG bytes labeled as jpeg) rejected (400)
+    const spoofRes = await fetch(`${baseUrl}/api/driver/${driverA}/section`, {
+      method: 'POST',
+      headers: drvHeaders,
+      body: JSON.stringify({
+        id: 'photo',
+        data: { p: `data:image/jpeg;base64,${Buffer.from('NOT_A_REAL_JPEG_HEADER').toString('base64')}` },
+      }),
+    });
+    assert.strictEqual(spoofRes.status, 400);
+
+    // Valid PNG magic bytes accepted and Aadhaar encrypted at rest + masked on read
+    const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const validPhoto = await fetch(`${baseUrl}/api/driver/${driverA}/section`, {
+      method: 'POST',
+      headers: drvHeaders,
+      body: JSON.stringify({ id: 'photo', data: { p: `data:image/png;base64,${validPng.toString('base64')}` } }),
+    });
+    assert.strictEqual(validPhoto.status, 200);
+
+    const kycIdSave = await fetch(`${baseUrl}/api/driver/${driverA}/section`, {
+      method: 'POST',
+      headers: drvHeaders,
+      body: JSON.stringify({ id: 'id', data: { aad: '123456789012', pan: 'ABCDE1234F' } }),
+    });
+    assert.strictEqual(kycIdSave.status, 200);
+    const kycSavedJson = await kycIdSave.json();
+    assert.strictEqual(kycSavedJson.driver.D.id.aad, 'XXXX-XXXX-9012');
+    const rawStored = db.data.driverRegistrations[driverA].D.id.aad;
+    assert.ok(isEncryptedValue(rawStored), 'Aadhaar must be AES-256-GCM encrypted in store');
+
+    // Raw PAN/CVV rejected by wallet/add-card and ride pay
+    const rawCardRes = await fetch(`${baseUrl}/api/wallet/add-card`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+      body: JSON.stringify({ cardNumber: '4111111111111111', cvv: '123' }),
+    });
+    assert.strictEqual(rawCardRes.status, 400);
+
+    // Bad coordinates rejected by /api/routes/directions
+    const badCoords = await fetch(`${baseUrl}/api/routes/directions?origin=999,999&destination=10.3,77.9`);
+    assert.strictEqual(badCoords.status, 400);
+  });
+
+  it('enforces rate limiting on sensitive login endpoints', async () => {
+    let hit429 = false;
+    for (let i = 0; i < 8; i++) {
+      const r = await fetch(`${baseUrl}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'BAD_PASS' }),
+      });
+      if (r.status === 429) {
+        hit429 = true;
+        break;
+      }
+    }
+    assert.strictEqual(hit429, true, 'Admin login must enforce 429 rate limit');
+  });
+
+  it('fails closed on production startup when secrets or live SMS config are missing', () => {
+    assert.throws(() => assertProductionSecurityReady({ NODE_ENV: 'production' }), /Production startup aborted/);
+    assert.throws(
+      () =>
+        assertProductionSecurityReady({
+          NODE_ENV: 'production',
+          JWT_SECRET: 'a_very_strong_random_jwt_secret_123456',
+          ADMIN_PASSCODE: 'StrongAdminPass2026!',
+          ADMIN_TOKEN_SECRET: 'a_very_strong_admin_token_secret_1234',
+          DATA_ENCRYPTION_KEY: 'a_very_strong_aes_key_for_kyc_123456',
+          ALLOW_DEMO_OTP: 'true',
+          SMS_GATEWAY_PROVIDER: 'fast2sms',
+          SMS_API_KEY: 'live_key',
+        }),
+      /ALLOW_DEMO_OTP/
+    );
+    assert.doesNotThrow(() =>
+      assertProductionSecurityReady({
+        NODE_ENV: 'production',
+        JWT_SECRET: 'a_very_strong_random_jwt_secret_123456',
+        ADMIN_PASSCODE: 'StrongAdminPass2026!',
+        ADMIN_TOKEN_SECRET: 'a_very_strong_admin_token_secret_1234',
+        DATA_ENCRYPTION_KEY: 'a_very_strong_aes_key_for_kyc_123456',
+        SMS_GATEWAY_PROVIDER: 'fast2sms',
+        SMS_API_KEY: 'live_provider_key_value',
+      })
+    );
+  });
+
+  it('ensures client apps removed 529481/CO bypasses, raw card inputs, and clear caches on logout', () => {
+    const root = path.resolve(process.cwd());
+    const screenReg = fs.readFileSync(path.join(root, 'src/screens/mobile/ScreenRegistry.jsx'), 'utf8');
+    const driverHtml = fs.readFileSync(path.join(root, 'driver/index.html'), 'utf8');
+
+    assert.ok(!screenReg.includes("Tap to Auto-fill Generated OTP"), 'Customer OTP UI must not include auto-fill test OTP button');
+    assert.ok(!screenReg.includes("fg_token_live_demo"), 'Customer OTP catch must never mint offline demo token');
+    assert.ok(screenReg.includes("sessionStorage.removeItem('fg_auth_token')"), 'Customer logout must clear sessionStorage');
+
+    assert.ok(driverHtml.includes("res.success!==true || !res.token"), 'Driver OTP login must fail closed without success:true & token');
+    assert.ok(driverHtml.includes("var CO = {};"), 'Driver app must not hardcode pre-approved partners in client code');
+    assert.ok(!driverHtml.includes('placeholder="CVV"'), 'Driver settlement modal must not collect raw CVV');
+    assert.ok(driverHtml.includes('localStorage.removeItem("fgdb")'), 'Driver logout must wipe local KYC cache');
+  });
+});

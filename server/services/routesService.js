@@ -68,8 +68,11 @@ export class RoutesService {
     const dLat = typeof destination.lat === 'number' ? destination.lat : parseFloat(destination.lat);
     const dLng = typeof destination.lng === 'number' ? destination.lng : parseFloat(destination.lng);
 
+    if (!Number.isFinite(oLat) || !Number.isFinite(oLng) || !Number.isFinite(dLat) || !Number.isFinite(dLng) || oLat < -90 || oLat > 90 || dLat < -90 || dLat > 90 || oLng < -180 || oLng > 180 || dLng < -180 || dLng > 180) {
+      throw new Error('Invalid route coordinates');
+    }
+
     const activeKey =
-      apiKey ||
       process.env.GOOGLE_MAPS_SERVER_API_KEY ||
       process.env.VITE_GOOGLE_MAPS_API_KEY ||
       process.env.GOOGLE_MAPS_API_KEY ||

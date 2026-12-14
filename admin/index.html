@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#241052">
 <title>FG DRIVO · Fleet Operations & KYC Command Center</title>
 <link rel="icon" href="/driver/fg-logo.png" type="image/png">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/admin/vendor/leaflet/leaflet.css">
 <script src="/socket.io/socket.io.js" onerror="window._noSock=1"></script>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/admin/vendor/leaflet/leaflet.js"></script>
 <style>
 :root{
   --p:#5427A8;
@@ -473,6 +473,7 @@ dialog::backdrop{background:rgba(24,9,59,.62);backdrop-filter:blur(4px);overflow
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const safeImgUri = (v) => (typeof v === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(v.trim())) ? v.trim() : '';
 
 let ADMIN_TOKEN = sessionStorage.getItem('fg_admin_token') || '';
 let CURRENT_TAB = 'overview';
@@ -529,6 +530,12 @@ async function apiAdmin(path, method = 'GET', body = null) {
 }
 
 function signOut() {
+  if (ADMIN_TOKEN) {
+    fetch('/api/admin/logout', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + ADMIN_TOKEN },
+    }).catch(() => {});
+  }
   ADMIN_TOKEN = '';
   sessionStorage.removeItem('fg_admin_token');
   clearInterval(REFRESH_TIMER);
@@ -536,13 +543,11 @@ function signOut() {
   $('auth-gate').classList.remove('hide');
 }
 
-// Auth metadata check
+// Auth metadata check (no passcode hints exposed)
 apiAdmin('/auth-meta').then((meta) => {
-  if (meta.defaultPasscodeHint) {
-    $('pass-hint').textContent = 'Default demo passcode: ' + meta.defaultPasscodeHint;
-  } else {
-    $('pass-hint').textContent = 'Protected by custom ADMIN_PASSCODE environment key.';
-  }
+  $('pass-hint').textContent = meta.customPasscodeConfigured
+    ? 'Protected by configured ADMIN_PASSCODE secret.'
+    : 'Development Fleet Admin session active (set ADMIN_PASSCODE in production).';
 }).catch(() => {});
 
 $('admin-login-form').addEventListener('submit', async (e) => {
@@ -723,9 +728,9 @@ window.openKycModal = function(phone) {
   const d = DRIVERS_CACHE.find((x) => x.phone === phone);
   if (!d) return;
   const det = d.details || {};
-  const photo = det.photo?.p || '';
-  const dlImg = det.dl?.front || det.dl?.p || '';
-  const idImg = det.id?.front || det.id?.p || '';
+  const photo = safeImgUri(det.photo?.p || '');
+  const dlImg = safeImgUri(det.dl?.front || det.dl?.p || '');
+  const idImg = safeImgUri(det.id?.front || det.id?.p || '');
   $('kyc-dlg-title').textContent = `KYC Dossier · ${d.name} (+91 ${d.phone})`;
   $('kyc-dlg-body').innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">
@@ -877,8 +882,8 @@ async function refreshAll(showFeedback = false) {
 }
 
 function connectAdminSocket() {
-  if (typeof io === 'undefined') return;
-  const sock = io({ transports: ['websocket', 'polling'], reconnection: true });
+  if (typeof io === 'undefined' || !ADMIN_TOKEN) return;
+  const sock = io({ auth: { token: ADMIN_TOKEN }, transports: ['websocket', 'polling'], reconnection: true });
   sock.on('connect', () => {
     $('sock-state').textContent = 'Socket Live';
     sock.emit('admin:subscribe');
