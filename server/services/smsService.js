@@ -115,7 +115,11 @@ export class SMSService {
         const authToken = apiKey || process.env.TWILIO_AUTH_TOKEN;
         const fromNumber = process.env.TWILIO_FROM;
 
-        const e164Phone = phone.startsWith('+') ? phone : `+${phone}`;
+        const e164Phone = String(phone || '').trim().startsWith('+')
+          ? `+${rawDigits}`
+          : rawDigits.length === 10
+            ? `+91${rawDigits}`
+            : `+${rawDigits}`;
         const authHeader = 'Basic ' + Buffer.from(`${accountSid}:${authToken}`).toString('base64');
         const body = new URLSearchParams({
           To: e164Phone,
