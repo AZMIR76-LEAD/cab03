@@ -372,6 +372,12 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     assert.ok(driverHtml.includes('id="del-acc"'), 'Driver Profile must expose discoverable account deletion');
     assert.ok(!driverHtml.includes('localStorage.fgdb=') && !driverHtml.includes('localStorage.setItem("fgp_'), 'Driver app must not persist KYC or photos into localStorage');
     assert.ok(driverHtml.includes('cleanupLegacyKycCache()') && driverHtml.includes('var MEM_REG = {}'), 'Driver app must purge legacy KYC cache and hold edits in session memory');
+    const drvIdxNative = driverHtml.indexOf('if(isNativeApp()');
+    const drvIdxLocal = driverHtml.indexOf('if(isLocalDevHost())');
+    assert.ok(drvIdxNative !== -1 && drvIdxLocal !== -1 && drvIdxNative < drvIdxLocal, 'Driver app getBackendBase() must check isNativeApp() before localhost');
+    assert.ok(driverHtml.includes('background:var(--bg)'), 'Driver HTML body must not bleed dark purple behind resized keyboard');
+    const drvManifest = fs.readFileSync(path.join(root, 'driver/android/app/src/main/AndroidManifest.xml'), 'utf8');
+    assert.ok(drvManifest.includes('adjustResize'), 'Driver AndroidManifest must use windowSoftInputMode=adjustResize');
   });
 
   it('persists saved places and emergency contacts per user, supports encrypted backups, and rotates DATA_ENCRYPTION_KEY safely', async () => {

@@ -29,6 +29,13 @@ function copyDirRecursive(srcDir, destDir) {
   }
 }
 
+const sockSrc = path.join(rootDir, 'node_modules', 'socket.io', 'client-dist', 'socket.io.min.js');
+const driverVendorDir = path.join(driverSrc, 'vendor');
+fs.mkdirSync(driverVendorDir, { recursive: true });
+if (fs.existsSync(sockSrc)) {
+  fs.copyFileSync(sockSrc, path.join(driverVendorDir, 'socket.io.min.js'));
+}
+
 fs.mkdirSync(driverDist, { recursive: true });
 for (const file of FILES) {
   const src = path.join(driverSrc, file);
@@ -37,7 +44,7 @@ for (const file of FILES) {
     fs.copyFileSync(src, dest);
   }
 }
-copyDirRecursive(path.join(driverSrc, 'vendor'), path.join(driverDist, 'vendor'));
+copyDirRecursive(driverVendorDir, path.join(driverDist, 'vendor'));
 
 const adminSrc = path.join(rootDir, 'admin');
 const adminDist = path.join(rootDir, 'dist', 'admin');

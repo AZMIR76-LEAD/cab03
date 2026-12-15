@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#5427A8">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="fg-logo.png" type="image/png">
 <title>FG DRIVO Driver Partner</title>
-<script src="/socket.io/socket.io.js" onerror="window._noSock=1"></script>
+<script src="vendor/socket.io.min.js" onerror="window._noSock=1"></script>
 <style>
 :root{
   --p:#5427A8;
@@ -39,7 +39,7 @@
 input,textarea,select{user-select:text;-webkit-user-select:text}
 
 html,body{
-  margin:0;height:100%;background:var(--p-deep);
+  margin:0;width:100%;height:100%;background:var(--bg);
   font-family:'Inter','Segoe UI',system-ui,-apple-system,Roboto,sans-serif;
   color:var(--ink);overflow:hidden;
   -webkit-font-smoothing:antialiased;
@@ -55,7 +55,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 
 #app{
-  position:relative;width:100%;max-width:100%;height:100%;height:100dvh;margin:0 auto;
+  position:relative;width:100%;max-width:100%;height:100%;margin:0 auto;
   background:var(--bg);display:flex;flex-direction:column;overflow:hidden;
 }
 @media (min-width:560px){
@@ -103,7 +103,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* ---------- Fullscreen Overlays ---------- */
 .scr{
   position:absolute;inset:0;z-index:2100;display:flex;flex-direction:column;
-  background:var(--bg);overflow-y:auto;width:100%;height:100%;
+  background:var(--bg);overflow-y:auto;-webkit-overflow-scrolling:touch;
+  width:100%;height:100%;padding-bottom:28px;
 }
 
 /* ---------- 1. SPLASH ---------- */
@@ -870,7 +871,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       <form id="otp-form" novalidate>
         <label for="otp" style="font-size:13.5px;font-weight:800;color:var(--muted)" data-t>Enter the verification code sent to your mobile</label>
         <div class="otp-box">
-          <input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" enterkeyhint="done" placeholder="----" required>
+          <input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" enterkeyhint="done" placeholder="------" required>
         </div>
         <div class="err-msg" id="oer" role="alert" aria-live="polite"></div>
         <button type="submit" class="btn" id="o-go" data-t>Verify &amp; Continue</button>
@@ -1212,19 +1213,24 @@ function applyLang(){
 }
 
 /* ---------- Backend Base & HTTP Helper ---------- */
+function isNativeApp(){
+  try{
+    return Boolean(window.Capacitor && ((typeof window.Capacitor.isNativePlatform==="function" && window.Capacitor.isNativePlatform()) || window.Capacitor.isNative));
+  }catch(e){ return false; }
+}
 function isLocalDevHost(){
-  return location.hostname==="localhost" || location.hostname==="127.0.0.1";
+  return !isNativeApp() && (location.hostname==="localhost" || location.hostname==="127.0.0.1");
 }
 function getBackendBase(){
+  if(isNativeApp() || location.protocol==="file:"){
+    return "https://fg-drivo-api-production.up.railway.app";
+  }
   if(isLocalDevHost()){
     try{
       var c = localStorage.getItem("fg_backend_url");
       if(c) return c.replace(/\/+$/,"");
     }catch(e){}
     return location.port==="5000" ? "" : "http://127.0.0.1:5000";
-  }
-  if(typeof window.Capacitor!=="undefined" || location.protocol==="file:"){
-    return "https://fg-drivo-api-production.up.railway.app";
   }
   return location.origin;
 }
@@ -1462,14 +1468,25 @@ $("auth-form").onsubmit = function(e){
     vt: signupCat || "Sedan"
   };
 
-  /* Fire backend OTP endpoint in background while moving to OTP view cleanly */
-  api("POST","/api/driver/auth/send-otp",{phone:d,mode:S.mode},function(){});
-  $("o-s").textContent = "+91 " + d;
-  $("otp").value = "";
-  $("oer").textContent = "";
-  go("s-otp");
-  startOtpTimer();
-  setTimeout(function(){$("otp").focus()},120);
+  var authBtn = $("btn-auth-main");
+  authBtn.disabled = true;
+  authBtn.textContent = t("Sending OTP...");
+  $("auth-er").textContent = "";
+
+  api("POST","/api/driver/auth/send-otp",{phone:d,mode:S.mode},function(res){
+    authBtn.disabled = false;
+    authBtn.innerHTML = t("Continue with OTP &rarr;");
+    if(!res || res.err || res.success!==true){
+      $("auth-er").textContent = (res && res.error) || t("Unable to dispatch OTP SMS. Check network and retry.");
+      return;
+    }
+    $("o-s").textContent = "+91 " + d;
+    $("otp").value = "";
+    $("oer").textContent = "";
+    go("s-otp");
+    startOtpTimer();
+    setTimeout(function(){$("otp").focus()},120);
+  });
 };
 
 /* ---------- 3. OTP VERIFICATION ---------- */
@@ -1485,7 +1502,13 @@ function startOtpTimer(){
       btn.disabled=false;
       btn.textContent = t("Resend OTP");
       btn.onclick = function(){
-        api("POST","/api/driver/auth/send-otp",{phone:S.ph,mode:S.mode},function(){});
+        api("POST","/api/driver/auth/send-otp",{phone:S.ph,mode:S.mode},function(res){
+          if(!res || res.err || res.success!==true){
+            $("oer").textContent = (res && res.error) || t("Failed to resend OTP.");
+          } else {
+            $("oer").textContent = "";
+          }
+        });
         startOtpTimer();
       };
     } else {
@@ -1502,7 +1525,7 @@ $("otp-form").onsubmit = function(e){
   e.preventDefault();
   var code = ($("otp").value||"").trim();
   if(code.length < 4){
-    $("oer").textContent = t("Enter the 4-digit OTP code");
+    $("oer").textContent = t("Enter the 6-digit OTP code");
     return;
   }
   clearInterval(S.rt);
@@ -3074,7 +3097,16 @@ function refresh(){
 }
 
 /* Global handle for diagnostics/tests */
-window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp };
+document.addEventListener("focusin", function(e){
+  var el = e.target;
+  if(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)){
+    setTimeout(function(){
+      try{ el.scrollIntoView({block:"center",behavior:"smooth"}); }catch(err){}
+    }, 240);
+  }
+});
+
+window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp, getBackendBase:getBackendBase };
 
 if(!isLocalDevHost()){
   if($("btn-auth-server")) $("btn-auth-server").classList.add("hide");

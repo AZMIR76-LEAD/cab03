@@ -80,6 +80,14 @@ router.post('/auth/send-otp', otpSendLimiter, async (req, res) => {
   });
 
   const dispatchResult = await SMSService.sendOtp({ phone: cleanDigits, code });
+  if (!dispatchResult || dispatchResult.success === false) {
+    driverOtpStore.delete(cleanDigits);
+    return res.status(502).json({
+      success: false,
+      provider: dispatchResult?.provider || 'sms',
+      error: dispatchResult?.error || 'Failed to send verification OTP via SMS gateway.',
+    });
+  }
   if (dispatchResult.code && dispatchResult.code !== code) {
     driverOtpStore.get(cleanDigits).code = String(dispatchResult.code);
   }
