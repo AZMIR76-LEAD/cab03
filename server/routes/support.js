@@ -23,7 +23,7 @@ router.get(
     const actorRole = req.auth?.role || 'passenger';
     const actorId = req.auth?.sub || '';
     const actorPhone = req.auth?.phone || req.authUser?.phone || '';
-    const tickets = db.getSupportTicketsForActor({ actorRole, actorId, actorPhone });
+    const tickets = await db.getSupportTicketsForActor({ actorRole, actorId, actorPhone });
     res.json({
       success: true,
       hotline: SUPPORT_INFO.hotline,

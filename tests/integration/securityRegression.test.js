@@ -29,6 +29,8 @@ import {
   verifyToken,
 } from '../../server/services/securityService.js';
 import { encryptBackupPayload, decryptBackupPayload } from '../../server/scripts/backupPostgres.js';
+import { verifyRazorpaySignature } from '../../server/controllers/walletController.js';
+import crypto from 'crypto';
 
 describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits & Socket Isolation', () => {
   let server;
@@ -197,15 +199,16 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     });
     assert.strictEqual(drvCrossStart.status, 403);
 
-    // Wallet isolation: topup on User A does not affect User B
-    await fetch(`${baseUrl}/api/wallet/topup`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
-      body: JSON.stringify({ amount: 500, upiId: 'alice@okaxis' }),
-    });
+    // Wallet isolation: balance on User A does not affect User B
+    const wAOrig = db.getUserWallet(userA.id);
+    db.saveUserWallet(userA.id, { ...wAOrig, balance: 500 });
+    const wARes = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${tokenUserA}` } });
+    const wAJson = await wARes.json();
+    assert.strictEqual(wAJson.balance, 500);
     const wBRes = await fetch(`${baseUrl}/api/wallet`, { headers: { Authorization: `Bearer ${tokenUserB}` } });
     const wBJson = await wBRes.json();
     assert.strictEqual(wBJson.balance, 0);
+    db.saveUserWallet(userA.id, { ...wAOrig, balance: 0 });
 
     // Public user cannot trigger /api/notifications/test -> 401/403
     const unauthPushTest = await fetch(`${baseUrl}/api/notifications/test`, {
@@ -504,5 +507,178 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
       headers: { Authorization: `Bearer ${tokenDriverB}` },
     });
     assert.equal(driverAfterDelete.status, 401);
+  });
+
+  it('blocks unverified wallet top-ups, fails closed on DB deletion/support errors, and uses railway.toml', async () => {
+    const root = path.resolve(process.cwd());
+    assert.ok(fs.existsSync(path.join(root, 'railway.toml')), 'railway.toml must exist as deployment config');
+    assert.ok(!fs.existsSync(path.join(root, 'render.yaml')), 'stale render.yaml must be removed');
+
+    const origKeyId = process.env.RAZORPAY_KEY_ID;
+    const origKeySec = process.env.RAZORPAY_KEY_SECRET;
+    try {
+      // 1. Without Razorpay credentials, both /create-order and /topup fail closed (503) with 0 wallet change
+      delete process.env.RAZORPAY_KEY_ID;
+      delete process.env.RAZORPAY_KEY_SECRET;
+      const beforeWallet = await (await fetch(`${baseUrl}/api/wallet`, {
+        headers: { Authorization: `Bearer ${tokenUserA}` },
+      })).json();
+      assert.equal(beforeWallet.paymentGatewayConfigured, false);
+
+      const unconfOrder = await fetch(`${baseUrl}/api/wallet/create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+        body: JSON.stringify({ amount: 500 }),
+      });
+      assert.equal(unconfOrder.status, 503);
+
+      const unconfTopup = await fetch(`${baseUrl}/api/wallet/topup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+        body: JSON.stringify({ amount: 500 }),
+      });
+      assert.equal(unconfTopup.status, 503);
+
+      // 2. With credentials set, missing or forged Razorpay signatures are rejected (400/401)
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_key_123';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret_456';
+      const missingSig = await fetch(`${baseUrl}/api/wallet/topup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+        body: JSON.stringify({ amount: 500 }),
+      });
+      assert.equal(missingSig.status, 400);
+
+      const forgedSig = await fetch(`${baseUrl}/api/wallet/topup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+        body: JSON.stringify({
+          razorpay_order_id: 'order_123',
+          razorpay_payment_id: 'pay_123',
+          razorpay_signature: 'forged_sig',
+        }),
+      });
+      assert.equal(forgedSig.status, 401);
+
+      const validSig = crypto
+        .createHmac('sha256', 'rzp_test_secret_456')
+        .update('order_123|pay_123')
+        .digest('hex');
+      assert.equal(
+        verifyRazorpaySignature({
+          orderId: 'order_123',
+          paymentId: 'pay_123',
+          signature: validSig,
+          secret: 'rzp_test_secret_456',
+        }),
+        true
+      );
+
+      const afterWallet = await (await fetch(`${baseUrl}/api/wallet`, {
+        headers: { Authorization: `Bearer ${tokenUserA}` },
+      })).json();
+      assert.equal(afterWallet.balance, beforeWallet.balance);
+    } finally {
+      if (origKeyId !== undefined) process.env.RAZORPAY_KEY_ID = origKeyId;
+      else delete process.env.RAZORPAY_KEY_ID;
+      if (origKeySec !== undefined) process.env.RAZORPAY_KEY_SECRET = origKeySec;
+      else delete process.env.RAZORPAY_KEY_SECRET;
+    }
+
+    // 3. Support tickets & account deletion MUST fail closed on DB failure (never claim success)
+    const origPool = db.pgPool;
+    const origConnected = db.isPostgresConnected;
+    let rollbackCalled = false;
+    try {
+      db.isPostgresConnected = true;
+      db.pgPool = {
+        query: async (sql) => {
+          if (String(sql).includes('INSERT INTO support_tickets')) {
+            throw new Error('simulated DB write failure');
+          }
+          if (String(sql).includes('FROM support_tickets')) {
+            return {
+              rows: [
+                {
+                  id: 'TKT-REPLICA-1',
+                  actor_role: 'passenger',
+                  actor_id: userA.id,
+                  actor_phone: '9111111111',
+                  category: 'Payment',
+                  message: 'From replica PG',
+                  ride_id: '',
+                  status: 'open',
+                  resolution_note: '',
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        connect: async () => ({
+          query: async (sql) => {
+            if (String(sql) === 'ROLLBACK') rollbackCalled = true;
+            if (String(sql).includes('DELETE FROM users') || String(sql).includes('DELETE FROM driver_registrations')) {
+              throw new Error('simulated DB delete failure');
+            }
+            return { rows: [] };
+          },
+          release: () => {},
+        }),
+      };
+
+      const failSupport = await fetch(`${baseUrl}/api/support/tickets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+        body: JSON.stringify({ category: 'Payment', message: 'DB failure check' }),
+      });
+      assert.equal(failSupport.status, 500);
+
+      // Multi-instance PG read returns DB rows rather than stale memory
+      const replicaTickets = await (await fetch(`${baseUrl}/api/support/tickets`, {
+        headers: { Authorization: `Bearer ${tokenUserA}` },
+      })).json();
+      assert.ok(replicaTickets.tickets.some((t) => t.id === 'TKT-REPLICA-1'));
+
+      // Active passenger cannot delete account mid-ride (409)
+      const busyUserDel = await fetch(`${baseUrl}/api/user/account`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenUserA}` },
+      });
+      assert.equal(busyUserDel.status, 409);
+
+      // Failed DB account deletion on idle passenger returns 500, triggers ROLLBACK, and leaves data intact
+      const idleUser = { id: 'USR-SEC-IDLE', name: 'Idle Sec', phone: '9111119999', email: 'idle@fgdrivo.com' };
+      db.data.users[idleUser.id] = idleUser;
+      const tokenIdleUser = issueToken({ role: 'passenger', sub: idleUser.id, phone: idleUser.phone });
+      const failDel = await fetch(`${baseUrl}/api/user/account`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenIdleUser}` },
+      });
+      assert.equal(failDel.status, 500);
+      assert.equal(rollbackCalled, true);
+      assert.ok(db.data.users[idleUser.id], 'Idle user must remain intact when DB deletion fails');
+      delete db.data.users[idleUser.id];
+
+      // Active driver cannot delete account mid-ride (409)
+      const busyDriverDel = await fetch(`${baseUrl}/api/driver/${driverA}/account`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenDriverA}` },
+      });
+      assert.equal(busyDriverDel.status, 409);
+
+      // Idle driver account deletion fails closed (500 + ROLLBACK) on DB error
+      const tokenDriverIdle = issueToken({ role: 'driver', sub: '9333339999', phone: '9333339999' });
+      const failDriverDel = await fetch(`${baseUrl}/api/driver/9333339999/account`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenDriverIdle}` },
+      });
+      assert.equal(failDriverDel.status, 500);
+    } finally {
+      db.pgPool = origPool;
+      db.isPostgresConnected = origConnected;
+    }
   });
 });

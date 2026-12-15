@@ -69,15 +69,9 @@ export class UserController {
       throw new ApiError('Please complete or cancel your ongoing ride before deleting your account.', 409);
     }
 
-    if (req.auth?.jti) {
-      await db.revokeToken(req.auth.jti, req.auth.exp);
-    }
-    await db.deleteCustomerAccount(user.id);
-    await db.addAuditLog({
-      actorRole: 'passenger',
-      actorId: user.id,
-      action: 'USER_ACCOUNT_DELETED',
-      target: user.id,
+    await db.deleteCustomerAccount(user.id, {
+      tokenJti: req.auth?.jti || '',
+      tokenExp: req.auth?.exp || 0,
       correlationId: req.correlationId || '',
     });
 

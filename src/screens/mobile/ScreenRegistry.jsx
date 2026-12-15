@@ -6742,7 +6742,7 @@ export function Screen28Wallet({ onNavigate }) {
     setIsUpiModalOpen(true);
   };
 
-  const handleProceedUpiPayment = () => {
+  const handleProceedUpiPayment = async () => {
     const amtNum = parseFloat(customAmountStr) || topupAmount;
     if (!amtNum || amtNum <= 0) {
       setVpaError('Please enter a valid top-up amount');
@@ -6768,31 +6768,79 @@ export function Screen28Wallet({ onNavigate }) {
     setVpaError('');
     setIsProcessingUpi(true);
 
-    // Realistic UPI Gateway handshake & state update
-    setTimeout(() => {
-      RideXAPI.topupWallet(amtNum, { upiId: upiIdentifier, method: selectedUpiApp })
-        .then((res) => {
-          setIsProcessingUpi(false);
-          setBalance(res.newBalance);
-          if (res.transaction) {
-            setTransactions((prev) => [res.transaction, ...prev]);
-          }
-          const u = getStoredUser();
-          if (u) saveStoredUser({ ...u, walletBalance: res.newBalance });
-          try { sounds.play('success'); } catch (e) {}
+    try {
+      const order = await RideXAPI.createWalletOrder(amtNum);
+      if (!order || !order.orderId || !order.keyId) {
+        throw new Error('Unable to initialize verified payment order.');
+      }
 
-          setUpiSuccessReceipt({
-            amount: amtNum,
-            upiId: upiIdentifier,
-            utr: res.utr || res.transaction?.utr || ('UPI/' + Math.floor(100000000000 + Math.random() * 900000000000)),
-            date: 'Today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          });
-        })
-        .catch((err) => {
-          setIsProcessingUpi(false);
-          setVpaError(err?.message || 'Wallet top-up failed. Check your connection and retry — no amount was added.');
+      const loadRazorpay = () =>
+        new Promise((resolve, reject) => {
+          if (typeof window !== 'undefined' && window.Razorpay) return resolve(window.Razorpay);
+          const s = document.createElement('script');
+          s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          s.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Razorpay Checkout SDK unavailable.')));
+          s.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK.'));
+          document.body.appendChild(s);
         });
-    }, 1100);
+
+      const RazorpaySDK = await loadRazorpay();
+      const currentUser = getStoredUser();
+
+      const rzp = new RazorpaySDK({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency || 'INR',
+        name: 'FG DRIVO',
+        description: 'FG DRIVO Wallet Top-Up',
+        order_id: order.orderId,
+        prefill: {
+          name: currentUser?.name || '',
+          email: currentUser?.email || '',
+          contact: currentUser?.phone || '',
+        },
+        handler: async (paymentResp) => {
+          try {
+            const verified = await RideXAPI.topupWallet({
+              razorpay_order_id: paymentResp.razorpay_order_id,
+              razorpay_payment_id: paymentResp.razorpay_payment_id,
+              razorpay_signature: paymentResp.razorpay_signature,
+              upiId: upiIdentifier,
+            });
+            setIsProcessingUpi(false);
+            setBalance(verified.newBalance);
+            if (verified.transaction) {
+              setTransactions((prev) => [verified.transaction, ...prev]);
+            }
+            const u = getStoredUser();
+            if (u) saveStoredUser({ ...u, walletBalance: verified.newBalance });
+            try { sounds.play('success'); } catch (e) {}
+            setUpiSuccessReceipt({
+              amount: verified.transaction?.amount || amtNum,
+              upiId: upiIdentifier,
+              utr: verified.utr || verified.transaction?.gatewayRef || paymentResp.razorpay_payment_id,
+              date: verified.transaction?.date || ('Today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+            });
+          } catch (verifyErr) {
+            setIsProcessingUpi(false);
+            setVpaError(verifyErr?.message || 'Payment verification failed — no wallet credit applied.');
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setIsProcessingUpi(false);
+          },
+        },
+      });
+      rzp.on('payment.failed', (resp) => {
+        setIsProcessingUpi(false);
+        setVpaError(resp?.error?.description || 'Payment did not complete — no amount was added.');
+      });
+      rzp.open();
+    } catch (err) {
+      setIsProcessingUpi(false);
+      setVpaError(err?.message || 'Wallet top-up requires a live verified payment gateway.');
+    }
   };
 
   return (

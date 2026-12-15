@@ -274,7 +274,7 @@ class DatabaseManager {
   async initPostgres() {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) {
-      this.lastPostgresError = 'DATABASE_URL environment variable is not set on Render.';
+      this.lastPostgresError = 'DATABASE_URL environment variable is not set for PostgreSQL.';
       console.log('\x1b[36m[DB Engine]\x1b[0m Running on local persistent atomic JSON store (DATABASE_URL not set).');
       return;
     }
@@ -1580,27 +1580,46 @@ class DatabaseManager {
       createdAt: now,
       updatedAt: now,
     };
+
+    if (this.pgPool && this.isPostgresConnected) {
+      await this.pgPool.query(
+        `INSERT INTO support_tickets (id, actor_role, actor_id, actor_phone, category, message, ride_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [ticket.id, ticket.actorRole, ticket.actorId, ticket.actorPhone, ticket.category, ticket.message, ticket.rideId || null, ticket.status]
+      );
+    }
+
     this.data.supportTickets.unshift(ticket);
     if (this.data.supportTickets.length > 500) this.data.supportTickets.length = 500;
     this.save();
-
-    if (this.pgPool && this.isPostgresConnected) {
-      try {
-        await this.pgPool.query(
-          `INSERT INTO support_tickets (id, actor_role, actor_id, actor_phone, category, message, ride_id, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [ticket.id, ticket.actorRole, ticket.actorId, ticket.actorPhone, ticket.category, ticket.message, ticket.rideId || null, ticket.status]
-        );
-      } catch (err) {
-        console.warn('[PostgreSQL Engine] addSupportTicket warning:', err.message);
-      }
-    }
     return ticket;
   }
 
-  getSupportTicketsForActor({ actorRole, actorId, actorPhone }) {
-    const list = this.data.supportTickets || [];
+  async getSupportTicketsForActor({ actorRole, actorId, actorPhone }) {
     const tenPhone = this.normalizePhone10(actorPhone);
+    if (this.pgPool && this.isPostgresConnected) {
+      const res = await this.pgPool.query(
+        `SELECT * FROM support_tickets
+         WHERE actor_role = $1 AND (actor_id = $2 OR ($3 <> '' AND actor_phone = $3))
+         ORDER BY created_at DESC LIMIT 100`,
+        [actorRole || 'passenger', String(actorId || ''), tenPhone || '']
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        actorRole: r.actor_role,
+        actorId: r.actor_id,
+        actorPhone: r.actor_phone || '',
+        category: r.category,
+        message: r.message,
+        rideId: r.ride_id || '',
+        status: r.status || 'open',
+        resolutionNote: r.resolution_note || '',
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+        updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString(),
+      }));
+    }
+
+    const list = this.data.supportTickets || [];
     return list.filter((t) => {
       if (actorRole && t.actorRole !== actorRole) return false;
       if (actorId && t.actorId === String(actorId)) return true;
@@ -1609,11 +1628,42 @@ class DatabaseManager {
     });
   }
 
-  async deleteCustomerAccount(userId) {
+  async deleteCustomerAccount(userId, { tokenJti = '', tokenExp = 0, correlationId = '' } = {}) {
     if (!userId) return false;
     const existing = this.data.users ? this.data.users[userId] : null;
     const tenPhone = existing ? this.normalizePhone10(existing.phone) : '';
     const emailKey = existing?.email ? String(existing.email).trim().toLowerCase() : '';
+    const auditId = `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    if (this.pgPool && this.isPostgresConnected) {
+      const client = await this.pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('UPDATE rides SET user_id = NULL WHERE user_id = $1', [userId]);
+        await client.query('DELETE FROM saved_places WHERE user_id = $1', [userId]);
+        await client.query('DELETE FROM emergency_contacts WHERE user_id = $1', [userId]);
+        await client.query('DELETE FROM support_tickets WHERE actor_role = $1 AND (actor_id = $2 OR ($3 <> \'\' AND actor_phone = $3))', ['passenger', userId, tenPhone || '']);
+        await client.query('DELETE FROM device_tokens WHERE role = $1 AND (target_id = $2 OR ($3 <> \'\' AND phone = $3))', ['passenger', userId, tenPhone || '']);
+        await client.query('DELETE FROM users WHERE id = $1', [userId]);
+        if (tokenJti) {
+          await client.query(
+            `INSERT INTO revoked_tokens (jti, expires_at) VALUES ($1, $2) ON CONFLICT (jti) DO NOTHING`,
+            [tokenJti, Number(tokenExp || Date.now() + 86400000)]
+          );
+        }
+        await client.query(
+          `INSERT INTO audit_logs (id, actor_role, actor_id, action, target, status, correlation_id, metadata)
+           VALUES ($1, 'passenger', $2, 'USER_ACCOUNT_DELETED', $2, 'success', $3, '{}'::jsonb)`,
+          [auditId, String(userId), String(correlationId || '')]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
 
     if (this.data.users) {
       delete this.data.users[userId];
@@ -1623,6 +1673,11 @@ class DatabaseManager {
     if (this.data.userWallets) delete this.data.userWallets[userId];
     if (this.data.userPlaces) delete this.data.userPlaces[userId];
     if (this.data.userContacts) delete this.data.userContacts[userId];
+    if (Array.isArray(this.data.supportTickets)) {
+      this.data.supportTickets = this.data.supportTickets.filter(
+        (t) => !(t.actorRole === 'passenger' && (t.actorId === userId || (tenPhone && this.normalizePhone10(t.actorPhone) === tenPhone)))
+      );
+    }
     if (Array.isArray(this.data.deviceTokens)) {
       this.data.deviceTokens = this.data.deviceTokens.filter(
         (d) => !(d.role === 'passenger' && (d.targetId === userId || (tenPhone && this.normalizePhone10(d.phone) === tenPhone)))
@@ -1646,47 +1701,92 @@ class DatabaseManager {
         }
       });
     }
-    this.save();
-
-    if (this.pgPool && this.isPostgresConnected) {
-      try {
-        await this.pgPool.query('UPDATE rides SET user_id = NULL WHERE user_id = $1', [userId]);
-        await this.pgPool.query('DELETE FROM saved_places WHERE user_id = $1', [userId]);
-        await this.pgPool.query('DELETE FROM emergency_contacts WHERE user_id = $1', [userId]);
-        await this.pgPool.query('DELETE FROM device_tokens WHERE role = $1 AND (target_id = $2 OR phone = $3)', ['passenger', userId, tenPhone || '']);
-        await this.pgPool.query('DELETE FROM users WHERE id = $1', [userId]);
-      } catch (err) {
-        console.warn('[PostgreSQL Engine] deleteCustomerAccount warning:', err.message);
-      }
+    if (tokenJti) {
+      if (!this.data.revokedTokens) this.data.revokedTokens = {};
+      this.data.revokedTokens[tokenJti] = Number(tokenExp || Date.now() + 86400000);
     }
+    if (!Array.isArray(this.data.auditLogs)) this.data.auditLogs = [];
+    this.data.auditLogs.unshift({
+      id: auditId,
+      actorRole: 'passenger',
+      actorId: String(userId),
+      action: 'USER_ACCOUNT_DELETED',
+      target: String(userId),
+      status: 'success',
+      correlationId: String(correlationId || ''),
+      metadata: {},
+      createdAt: new Date().toISOString(),
+    });
+    this.save();
     return true;
   }
 
-  async deleteDriverAccount(phone) {
+  async deleteDriverAccount(phone, { tokenJti = '', tokenExp = 0, correlationId = '' } = {}) {
     const cleanPhone = this.normalizePhone10(phone);
     if (!cleanPhone) return false;
+    const auditId = `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    if (this.pgPool && this.isPostgresConnected) {
+      const client = await this.pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM driver_registrations WHERE phone = $1', [cleanPhone]);
+        await client.query("DELETE FROM drivers WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1", [cleanPhone]);
+        await client.query("DELETE FROM device_tokens WHERE role = 'driver' AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1", [cleanPhone]);
+        await client.query('DELETE FROM support_tickets WHERE actor_role = $1 AND actor_phone = $2', ['driver', cleanPhone]);
+        if (tokenJti) {
+          await client.query(
+            `INSERT INTO revoked_tokens (jti, expires_at) VALUES ($1, $2) ON CONFLICT (jti) DO NOTHING`,
+            [tokenJti, Number(tokenExp || Date.now() + 86400000)]
+          );
+        }
+        await client.query(
+          `INSERT INTO audit_logs (id, actor_role, actor_id, action, target, status, correlation_id, metadata)
+           VALUES ($1, 'driver', $2, 'DRIVER_ACCOUNT_DELETED', $2, 'success', $3, '{}'::jsonb)`,
+          [auditId, cleanPhone, String(correlationId || '')]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
     if (this.data.driverRegistrations) {
       delete this.data.driverRegistrations[cleanPhone];
     }
     if (Array.isArray(this.data.drivers)) {
       this.data.drivers = this.data.drivers.filter((d) => this.normalizePhone10(d.phone) !== cleanPhone);
     }
+    if (Array.isArray(this.data.supportTickets)) {
+      this.data.supportTickets = this.data.supportTickets.filter(
+        (t) => !(t.actorRole === 'driver' && this.normalizePhone10(t.actorPhone) === cleanPhone)
+      );
+    }
     if (Array.isArray(this.data.deviceTokens)) {
       this.data.deviceTokens = this.data.deviceTokens.filter(
         (d) => !(d.role === 'driver' && this.normalizePhone10(d.phone) === cleanPhone)
       );
     }
-    this.save();
-
-    if (this.pgPool && this.isPostgresConnected) {
-      try {
-        await this.pgPool.query('DELETE FROM driver_registrations WHERE phone = $1', [cleanPhone]);
-        await this.pgPool.query("DELETE FROM drivers WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1", [cleanPhone]);
-        await this.pgPool.query("DELETE FROM device_tokens WHERE role = 'driver' AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1", [cleanPhone]);
-      } catch (err) {
-        console.warn('[PostgreSQL Engine] deleteDriverAccount warning:', err.message);
-      }
+    if (tokenJti) {
+      if (!this.data.revokedTokens) this.data.revokedTokens = {};
+      this.data.revokedTokens[tokenJti] = Number(tokenExp || Date.now() + 86400000);
     }
+    if (!Array.isArray(this.data.auditLogs)) this.data.auditLogs = [];
+    this.data.auditLogs.unshift({
+      id: auditId,
+      actorRole: 'driver',
+      actorId: cleanPhone,
+      action: 'DRIVER_ACCOUNT_DELETED',
+      target: cleanPhone,
+      status: 'success',
+      correlationId: String(correlationId || ''),
+      metadata: {},
+      createdAt: new Date().toISOString(),
+    });
+    this.save();
     return true;
   }
 

@@ -129,11 +129,15 @@ export const RideXAPI = {
   getNearbyDrivers: () => request('/drivers/nearby'),
   getOnlineDriversCount: (category = '') => request(`/drivers/online-count${category ? `?category=${encodeURIComponent(category)}` : ''}`),
 
-  // Wallet
+  // Wallet (Requires verified gateway order + settlement signature)
   getWallet: () => request('/wallet'),
-  topupWallet: (amount, extra = {}) => request('/wallet/topup', {
+  createWalletOrder: (amount) => request('/wallet/create-order', {
     method: 'POST',
-    body: JSON.stringify({ amount, ...extra }),
+    body: JSON.stringify({ amount }),
+  }),
+  topupWallet: (settlementPayload) => request('/wallet/topup', {
+    method: 'POST',
+    body: JSON.stringify(settlementPayload),
   }),
   addCard: (cardData) => request('/wallet/add-card', {
     method: 'POST',

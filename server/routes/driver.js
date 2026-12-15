@@ -405,15 +405,9 @@ router.delete('/:phone/account', requireDriver, requireSelfPhone('phone'), sensi
     });
   }
 
-  if (req.auth?.jti) {
-    await db.revokeToken(req.auth.jti, req.auth.exp);
-  }
-  await db.deleteDriverAccount(cleanPhone);
-  await db.addAuditLog({
-    actorRole: 'driver',
-    actorId: cleanPhone,
-    action: 'DRIVER_ACCOUNT_DELETED',
-    target: cleanPhone,
+  await db.deleteDriverAccount(cleanPhone, {
+    tokenJti: req.auth?.jti || '',
+    tokenExp: req.auth?.exp || 0,
     correlationId: req.correlationId || '',
   });
   return res.json({

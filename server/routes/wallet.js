@@ -9,7 +9,8 @@ const router = Router();
 
 router.use(requirePassenger);
 router.get('/', asyncHandler(WalletController.getWallet));
-router.post('/topup', sensitiveActionLimiter, validateTopup, asyncHandler(WalletController.topup));
+router.post('/create-order', sensitiveActionLimiter, validateTopup, asyncHandler(WalletController.createOrder));
+router.post('/topup', sensitiveActionLimiter, asyncHandler(WalletController.topup));
 router.post('/add-card', sensitiveActionLimiter, validateTokenizedCard, asyncHandler(WalletController.addCard));
 
 export default router;

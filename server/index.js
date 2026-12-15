@@ -58,12 +58,12 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", 'https://maps.googleapis.com', 'https://apis.google.com'],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://maps.googleapis.com', 'https://apis.google.com', 'https://checkout.razorpay.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://*.tile.openstreetmap.org', 'https://server.arcgisonline.com', 'https://images.unsplash.com', 'https://maps.gstatic.com', 'https://maps.googleapis.com'],
-        connectSrc: ["'self'", 'wss:', 'ws:', 'https://fg-drivo-api-production.up.railway.app', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://maps.googleapis.com', 'https://routes.googleapis.com'],
+        connectSrc: ["'self'", 'wss:', 'ws:', 'https://fg-drivo-api-production.up.railway.app', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://maps.googleapis.com', 'https://routes.googleapis.com', 'https://api.razorpay.com', 'https://lumberjack.razorpay.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-        frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+        frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com', 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
         objectSrc: ["'none'"],
         upgradeInsecureRequests: appConfig.env === 'production' ? [] : null,
       },
