@@ -19,21 +19,24 @@ android {
     }
     signingConfigs {
         release {
-            if (file('fgdrivo-release.keystore').exists()) {
-                storeFile file('fgdrivo-release.keystore')
-                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "fgdrivo2026"
-                keyAlias "fgdrivo"
-                keyPassword System.getenv("KEY_PASSWORD") ?: "fgdrivo2026"
+            def keystorePath = System.getenv("KEYSTORE_FILE") ?: "fgdrivo-release.keystore"
+            def ksFile = file(keystorePath)
+            if (ksFile.exists() && System.getenv("KEYSTORE_PASSWORD") && System.getenv("KEY_PASSWORD") && System.getenv("KEY_ALIAS")) {
+                storeFile ksFile
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
             }
         }
     }
     buildTypes {
         release {
-            if (file('fgdrivo-release.keystore').exists()) {
+            if (signingConfigs.release.storeFile != null) {
                 signingConfig signingConfigs.release
             }
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
