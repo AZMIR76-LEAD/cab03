@@ -140,13 +140,14 @@ export class SMSService {
           }
         );
 
-        const data = await response.json();
-        if (data && !data.error_code) {
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && data && data.sid && !data.error_code && !data.code) {
           console.log(`\x1b[32m[Twilio Gateway]\x1b[0m SMS queued: ${data.sid}`);
           return { success: true, provider: 'twilio', sid: data.sid };
         } else {
-          console.warn(`\x1b[31m[Twilio Gateway]\x1b[0m Twilio Error:`, data.message);
-          return { success: false, provider: 'twilio', error: data.message };
+          const errMsg = data?.message || `Twilio HTTP ${response.status}`;
+          console.warn(`\x1b[31m[Twilio Gateway]\x1b[0m Twilio Error (HTTP ${response.status}, code=${data?.code || data?.error_code || 'none'}):`, errMsg);
+          return { success: false, provider: 'twilio', errorCode: data?.code || data?.error_code, error: errMsg };
         }
       } catch (err) {
         console.error(`\x1b[31m[Twilio Gateway]\x1b[0m Network error:`, err.message);
