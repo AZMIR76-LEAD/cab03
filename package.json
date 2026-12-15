@@ -16,6 +16,9 @@
     "postbuild": "node server/scripts/syncDriverDist.js",
     "preview": "vite preview",
     "db:migrate": "node server/scripts/migrate.js",
+    "db:backup": "node server/scripts/backupPostgres.js export",
+    "db:restore-verify": "node server/scripts/backupPostgres.js verify-restore",
+    "db:rotate-keys": "node server/scripts/rotateEncryptionKey.js",
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",
     "android:run": "npm run build && npx cap run android"

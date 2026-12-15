@@ -15,15 +15,20 @@ import notificationsRoutes from '../../server/routes/notifications.js';
 import routesRoutes from '../../server/routes/routes.js';
 import userRoutes from '../../server/routes/user.js';
 import supportRoutes from '../../server/routes/support.js';
+import placesRoutes from '../../server/routes/places.js';
+import safetyRoutes from '../../server/routes/safety.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { db } from '../../server/db.js';
 import { initSocketServer } from '../../server/services/socketService.js';
 import {
   assertProductionSecurityReady,
+  decryptSensitive,
+  encryptSensitive,
   issueToken,
   isEncryptedValue,
   verifyToken,
 } from '../../server/services/securityService.js';
+import { encryptBackupPayload, decryptBackupPayload } from '../../server/scripts/backupPostgres.js';
 
 describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits & Socket Isolation', () => {
   let server;
@@ -53,6 +58,8 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     app.use('/api/routes', routesRoutes);
     app.use('/api/user', userRoutes);
     app.use('/api/support', supportRoutes);
+    app.use('/api/saved-places', placesRoutes);
+    app.use('/api/safety', safetyRoutes);
     app.use(errorHandler);
 
     server = http.createServer(app);
@@ -360,6 +367,89 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     assert.ok(driverHtml.includes('<div id="mob">'), 'Driver Partner Alerts modal must provide #mob container');
     assert.ok(screenReg.includes('Delete Account & Personal Data'), 'Customer Settings must expose discoverable account deletion');
     assert.ok(driverHtml.includes('id="del-acc"'), 'Driver Profile must expose discoverable account deletion');
+    assert.ok(!driverHtml.includes('localStorage.fgdb=') && !driverHtml.includes('localStorage.setItem("fgp_'), 'Driver app must not persist KYC or photos into localStorage');
+    assert.ok(driverHtml.includes('cleanupLegacyKycCache()') && driverHtml.includes('var MEM_REG = {}'), 'Driver app must purge legacy KYC cache and hold edits in session memory');
+  });
+
+  it('persists saved places and emergency contacts per user, supports encrypted backups, and rotates DATA_ENCRYPTION_KEY safely', async () => {
+    // 1. Saved places & emergency contacts user-scoped CRUD
+    const addPlaceRes = await fetch(`${baseUrl}/api/saved-places`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+      body: JSON.stringify({ type: 'home', name: 'Home Base', address: 'Dindigul Rock Fort' }),
+    });
+    assert.equal(addPlaceRes.status, 201);
+    const addedPlace = (await addPlaceRes.json()).place;
+
+    const addContactRes = await fetch(`${baseUrl}/api/safety/contacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+      body: JSON.stringify({ name: 'Guardian A', phone: '9888877777', relation: 'Sister' }),
+    });
+    assert.equal(addContactRes.status, 201);
+    const addedContact = (await addContactRes.json()).contact;
+
+    const listPlacesRes = await (await fetch(`${baseUrl}/api/saved-places`, {
+      headers: { Authorization: `Bearer ${tokenUserA}` },
+    })).json();
+    assert.ok(listPlacesRes.places.some((p) => p.id === addedPlace.id));
+
+    const listContactsRes = await (await fetch(`${baseUrl}/api/safety/contacts`, {
+      headers: { Authorization: `Bearer ${tokenUserA}` },
+    })).json();
+    assert.ok(listContactsRes.contacts.some((c) => c.id === addedContact.id));
+
+    await fetch(`${baseUrl}/api/saved-places/${addedPlace.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokenUserA}` },
+    });
+    await fetch(`${baseUrl}/api/safety/contacts/${addedContact.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokenUserA}` },
+    });
+
+    // 2. Encrypted off-project backup payload roundtrip & tamper detection
+    const pass = 'StrongBackupPassphrase#2026!';
+    const snapshot = { exportedAt: '2026-12-15T10:00:00Z', tables: { users: [{ id: 'U1' }] } };
+    const encryptedArchive = encryptBackupPayload(snapshot, pass);
+    const decryptedArchive = decryptBackupPayload(encryptedArchive, pass);
+    assert.equal(decryptedArchive.tables.users[0].id, 'U1');
+    assert.throws(() => decryptBackupPayload(encryptedArchive, 'WrongPassphrase123456!'));
+
+    // 3. Zero-downtime DATA_ENCRYPTION_KEY rotation test
+    const origKey = process.env.DATA_ENCRYPTION_KEY;
+    const origPrev = process.env.DATA_ENCRYPTION_PREVIOUS_KEYS;
+    const rotatePhone = '9555544444';
+    try {
+      process.env.DATA_ENCRYPTION_KEY = 'old_rotation_test_key_0001_32byte';
+      delete process.env.DATA_ENCRYPTION_PREVIOUS_KEYS;
+      await db.saveDriverSection(rotatePhone, 'aad', { no: '234567891234' });
+      await db.saveDriverSection(rotatePhone, 'bank', { upi: 'rotate@okaxis' });
+
+      // Rotate: NEW primary + OLD in DATA_ENCRYPTION_PREVIOUS_KEYS -> still readable!
+      process.env.DATA_ENCRYPTION_KEY = 'new_rotation_test_key_0002_32byte';
+      process.env.DATA_ENCRYPTION_PREVIOUS_KEYS = 'old_rotation_test_key_0001_32byte';
+      const duringGrace = db.decryptDriverRegistration(db.getAllDriverRegistrations()[rotatePhone]);
+      assert.equal(duringGrace.D.aad.no, '234567891234');
+      assert.equal(duringGrace.D.bank.upi, 'rotate@okaxis');
+
+      // Run migration helper to re-encrypt rows under NEW key
+      const rotated = await db.rotateAllDriverEncryptionKeys();
+      assert.ok(rotated.rotatedFields >= 2);
+
+      // Remove old key completely -> records remain readable solely with NEW key
+      delete process.env.DATA_ENCRYPTION_PREVIOUS_KEYS;
+      const afterCutover = db.decryptDriverRegistration(db.getAllDriverRegistrations()[rotatePhone]);
+      assert.equal(afterCutover.D.aad.no, '234567891234');
+      assert.equal(afterCutover.D.bank.upi, 'rotate@okaxis');
+    } finally {
+      if (db.data.driverRegistrations) delete db.data.driverRegistrations[rotatePhone];
+      db.save();
+      if (origKey !== undefined) process.env.DATA_ENCRYPTION_KEY = origKey;
+      else delete process.env.DATA_ENCRYPTION_KEY;
+      if (origPrev !== undefined) process.env.DATA_ENCRYPTION_PREVIOUS_KEYS = origPrev;
+      else delete process.env.DATA_ENCRYPTION_PREVIOUS_KEYS;
+    }
   });
 
   it('persists support tickets per actor, unifies hotline, and deletes customer & driver accounts cleanly', async () => {

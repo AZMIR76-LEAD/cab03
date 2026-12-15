@@ -1296,19 +1296,27 @@ function api(method, url, body, cb){
   });
 }
 
-/* ---------- Local Onboarding & Earnings Persistence ---------- */
-function ldb(){try{return JSON.parse(localStorage.fgdb||"{}")}catch(e){return{}}}
-function lsave(d){try{localStorage.fgdb=JSON.stringify(d)}catch(e){}}
-function lget(ph){return ldb()[ph]||null}
+/* ---------- Session-Only In-Memory KYC State & Earnings Ledger ---------- */
+var MEM_REG = {};
+function cleanupLegacyKycCache(){
+  try{
+    localStorage.removeItem("fgdb");
+    Object.keys(localStorage).forEach(function(k){
+      if(k.indexOf("fgp_")===0) localStorage.removeItem(k);
+    });
+  }catch(e){}
+}
+cleanupLegacyKycCache();
+function lget(ph){return MEM_REG[ph]||null}
 function lsec(id,o){
   if(!S.ph) return;
-  var d=ldb(), r=d[S.ph]||(d[S.ph]={status:"draft",created:Date.now(),D:{}});
-  r.D[id]=o; lsave(d);
+  var r=MEM_REG[S.ph]||(MEM_REG[S.ph]={status:"draft",created:Date.now(),D:{}});
+  r.D[id]=o;
 }
 function lset(k,v){
   if(!S.ph) return;
-  var d=ldb(), r=d[S.ph]||(d[S.ph]={status:"draft",created:Date.now(),D:{}});
-  r[k]=v; lsave(d);
+  var r=MEM_REG[S.ph]||(MEM_REG[S.ph]={status:"draft",created:Date.now(),D:{}});
+  r[k]=v;
 }
 
 var ES={trips:[]};
@@ -1362,6 +1370,7 @@ function promptServerUrl(){
 var splashDone=false;
 function checkSavedSession(){
   try{
+    cleanupLegacyKycCache();
     var sess = localStorage.getItem("fg_driver_session");
     var ph = localStorage.getItem("fg_driver_ph");
     var tok = getDriverToken();
@@ -1369,10 +1378,17 @@ function checkSavedSession(){
       S.me = JSON.parse(sess);
       S.ph = ph;
       S.tok = tok;
-      var locRec = lget(ph);
-      if(locRec && locRec.D) D = mergePhotos(locRec.D);
-      S.sub = (locRec && (locRec.status==="submitted" || locRec.status==="approved")) ? 1 : 0;
+      S.sub = (S.me && (S.me.status==="submitted" || S.me.status==="approved")) ? 1 : 0;
       enter();
+      api("GET","/api/driver/"+encodeURIComponent(ph),null,function(gr){
+        if(gr && !gr.err && gr.driver){
+          S.srv = gr.driver;
+          S.st = gr.driver.status || S.st;
+          if(gr.driver.D) D = mergePhotos(gr.driver.D);
+          S.me = meOf(D, gr.driver);
+          prof();
+        }
+      });
       return true;
     }
   }catch(e){}
@@ -1569,29 +1585,13 @@ function regAllDone(){
   return regCompletedCount() === IT.length;
 }
 function splitPhotos(id, o){
-  var x = IT.filter(function(i){return i[0]===id})[0], c={};
+  var c={};
   for(var k in o) c[k]=o[k];
-  if(x){
-    x[2].forEach(function(f){
-      if(f.t==="file" && o[f.k] && /^data:/.test(o[f.k])){
-        try{localStorage.setItem("fgp_"+S.ph+"_"+id+"_"+f.k, o[f.k])}catch(e){}
-        c[f.k]="on-device";
-      }
-    });
-  }
   return c;
 }
 function mergePhotos(d){
   if(!d) return {};
-  IT.forEach(function(x){
-    var o=d[x[0]]; if(!o) return;
-    x[2].forEach(function(f){
-      if(f.t==="file" && o[f.k]==="on-device"){
-        o[f.k] = localStorage.getItem("fgp_"+S.ph+"_"+x[0]+"_"+f.k) || "";
-      }
-    });
-  });
-  return d;
+  return Object.assign({}, d);
 }
 function secSummary(id, o){
   o=o||{};
@@ -1842,7 +1842,18 @@ function finalizeToCockpit(){
   S.openedFromCockpit = false;
   S.me = meOf(D, S.srv);
   try{
-    localStorage.setItem("fg_driver_session", JSON.stringify(S.me));
+    var safeSess = {
+      n: S.me.n,
+      c: S.me.c,
+      vt: S.me.vt,
+      vn: S.me.vn,
+      vd: S.me.vd,
+      y: S.me.y,
+      phone: S.me.phone,
+      status: S.st || (S.srv && S.srv.status) || "draft",
+      ok: 1
+    };
+    localStorage.setItem("fg_driver_session", JSON.stringify(safeSess));
     localStorage.setItem("fg_driver_ph", S.ph);
   }catch(e){}
   enter();
@@ -1853,7 +1864,8 @@ $("rf").onclick = function(e){
   if(id==="rs"){
     if(confirm(t("Clear all collected KYC details for this number?"))){
       D={}; S.sub=0;
-      var db=ldb(); delete db[S.ph]; lsave(db);
+      delete MEM_REG[S.ph];
+      cleanupLegacyKycCache();
       drawReg();
       api("POST","/api/driver/"+S.ph+"/reset",{},function(){});
     }
@@ -1871,13 +1883,20 @@ $("reg-skip").onclick = function(){ finalizeToCockpit(); };
 $("reg-back").onclick = function(){ finalizeToCockpit(); };
 
 function openDetailsHub(){
-  var locRec = lget(S.ph);
-  if(locRec && locRec.D) D = Object.assign({}, D, mergePhotos(locRec.D));
-  if(S.srv && S.srv.D) D = Object.assign({}, mergePhotos(S.srv.D), D);
   S.openedFromCockpit = true;
   S.sub = 0;
   drawReg();
   go("reg");
+  if(S.ph && getDriverToken()){
+    api("GET","/api/driver/"+encodeURIComponent(S.ph),null,function(gr){
+      if(gr && !gr.err && gr.driver){
+        S.srv = gr.driver;
+        S.st = gr.driver.status || S.st;
+        if(gr.driver.D) D = Object.assign({}, D, mergePhotos(gr.driver.D));
+        drawReg();
+      }
+    });
+  }
 }
 
 function meOf(d, s){

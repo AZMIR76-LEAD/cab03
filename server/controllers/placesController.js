@@ -10,11 +10,10 @@ export class PlacesController {
     return res.json({ places });
   }
 
-  static addPlace(req, res) {
+  static async addPlace(req, res) {
     const userId = req.authUser?.id || req.auth?.sub;
     if (!userId) throw new ApiError('Authentication required.', 401);
     const { name, address, type = 'favorite', coords = { x: 50, y: 50 } } = req.body;
-    const places = db.getUserPlaces(userId);
 
     const newPlace = {
       id: 'place-' + Date.now(),
@@ -24,8 +23,7 @@ export class PlacesController {
       coords,
     };
 
-    places.push(newPlace);
-    db.saveUserPlaces(userId, places);
+    await db.addSavedPlaceForUser(userId, newPlace);
 
     return res.status(201).json({
       success: true,
@@ -34,19 +32,15 @@ export class PlacesController {
     });
   }
 
-  static deletePlace(req, res) {
+  static async deletePlace(req, res) {
     const userId = req.authUser?.id || req.auth?.sub;
     if (!userId) throw new ApiError('Authentication required.', 401);
     const { id } = req.params;
-    const places = db.getUserPlaces(userId);
-    const exists = places.some((p) => p.id === id);
+    const deleted = await db.deleteSavedPlaceForUser(userId, id);
 
-    if (!exists) {
+    if (!deleted) {
       throw new ApiError('Saved place not found with ID: ' + id, 404);
     }
-
-    const filtered = places.filter((p) => p.id !== id);
-    db.saveUserPlaces(userId, filtered);
 
     return res.json({
       success: true,

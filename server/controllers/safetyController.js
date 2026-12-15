@@ -12,11 +12,10 @@ export class SafetyController {
     return res.json({ contacts });
   }
 
-  static addEmergencyContact(req, res) {
+  static async addEmergencyContact(req, res) {
     const userId = req.authUser?.id || req.auth?.sub;
     if (!userId) throw new ApiError('Authentication required.', 401);
     const { name, phone, relation = 'Family', shareLive = true } = req.body;
-    const contacts = db.getUserContacts(userId);
 
     const newContact = {
       id: 'em-' + Date.now(),
@@ -26,8 +25,7 @@ export class SafetyController {
       shareLive: Boolean(shareLive),
     };
 
-    contacts.push(newContact);
-    db.saveUserContacts(userId, contacts);
+    await db.addEmergencyContactForUser(userId, newContact);
 
     return res.status(201).json({
       success: true,
@@ -36,19 +34,15 @@ export class SafetyController {
     });
   }
 
-  static deleteEmergencyContact(req, res) {
+  static async deleteEmergencyContact(req, res) {
     const userId = req.authUser?.id || req.auth?.sub;
     if (!userId) throw new ApiError('Authentication required.', 401);
     const { id } = req.params;
-    const contacts = db.getUserContacts(userId);
-    const exists = contacts.some((c) => c.id === id);
+    const deleted = await db.deleteEmergencyContactForUser(userId, id);
 
-    if (!exists) {
+    if (!deleted) {
       throw new ApiError('Emergency contact not found with ID: ' + id, 404);
     }
-
-    const filtered = contacts.filter((c) => c.id !== id);
-    db.saveUserContacts(userId, filtered);
 
     return res.json({
       success: true,

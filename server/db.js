@@ -6,6 +6,7 @@ import pg from 'pg';
 import {
   encryptSensitive,
   decryptSensitive,
+  reencryptSensitive,
   maskAadhaar,
   maskPan,
   maskDl,
@@ -280,6 +281,9 @@ class DatabaseManager {
 
     try {
       const isLocalPg = connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+      if (process.env.NODE_ENV === 'production' && !isLocalPg && /sslmode=disable/i.test(connectionString)) {
+        throw new Error('FATAL: Refusing insecure PostgreSQL sslmode=disable connection in production.');
+      }
       const sslConfig = isLocalPg
         ? false
         : process.env.PG_SSL_CA
@@ -449,6 +453,26 @@ class DatabaseManager {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS saved_places (
+          id VARCHAR(64) PRIMARY KEY,
+          user_id VARCHAR(64) NOT NULL,
+          type VARCHAR(32) DEFAULT 'favorite',
+          name VARCHAR(120) NOT NULL,
+          address TEXT NOT NULL,
+          coords JSONB DEFAULT '{}'::jsonb,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS emergency_contacts (
+          id VARCHAR(64) PRIMARY KEY,
+          user_id VARCHAR(64) NOT NULL,
+          name VARCHAR(120) NOT NULL,
+          phone VARCHAR(32) NOT NULL,
+          relation VARCHAR(64) DEFAULT 'Family',
+          share_live BOOLEAN DEFAULT true,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
         ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
         UPDATE users SET wallet_balance = 0.00 WHERE (wallet_balance = 250.00 OR wallet_balance = 195.00) AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id AND transactions.type = 'credit');
 
@@ -456,6 +480,8 @@ class DatabaseManager {
         CREATE INDEX IF NOT EXISTS idx_rides_status ON rides(status);
         CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
         CREATE INDEX IF NOT EXISTS idx_drivers_online ON drivers(is_online);
+        CREATE INDEX IF NOT EXISTS idx_saved_places_user_id ON saved_places(user_id);
+        CREATE INDEX IF NOT EXISTS idx_emergency_contacts_user_id ON emergency_contacts(user_id);
       `);
 
       // 2. Automatically purge demo mock user and mock history from Supabase
@@ -966,6 +992,35 @@ class DatabaseManager {
         updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString(),
       }));
 
+      // Load user saved places & emergency contacts
+      const placesRes = await this.pgPool.query('SELECT * FROM saved_places ORDER BY created_at ASC');
+      const placesByUser = {};
+      placesRes.rows.forEach((p) => {
+        if (!placesByUser[p.user_id]) placesByUser[p.user_id] = [];
+        placesByUser[p.user_id].push({
+          id: p.id,
+          type: p.type || 'favorite',
+          name: p.name,
+          address: p.address,
+          coords: p.coords || { x: 50, y: 50 },
+        });
+      });
+      this.data.userPlaces = placesByUser;
+
+      const contactsRes = await this.pgPool.query('SELECT * FROM emergency_contacts ORDER BY created_at ASC');
+      const contactsByUser = {};
+      contactsRes.rows.forEach((c) => {
+        if (!contactsByUser[c.user_id]) contactsByUser[c.user_id] = [];
+        contactsByUser[c.user_id].push({
+          id: c.id,
+          name: c.name,
+          phone: c.phone,
+          relation: c.relation || 'Family',
+          shareLive: c.share_live !== false,
+        });
+      });
+      this.data.userContacts = contactsByUser;
+
       console.log('\x1b[32m[PostgreSQL Engine]\x1b[0m State synchronized from cloud database.');
     } catch (err) {
       console.warn('\x1b[33m[PostgreSQL Engine]\x1b[0m Sync warning:', err.message);
@@ -1320,8 +1375,11 @@ class DatabaseManager {
     if (sectionId === 'id') {
       if (securedData.aad) securedData.aad = encryptSensitive(securedData.aad);
       if (securedData.pan) securedData.pan = encryptSensitive(securedData.pan);
+    } else if (sectionId === 'aad') {
+      if (securedData.no) securedData.no = encryptSensitive(securedData.no);
     } else if (sectionId === 'dl') {
       if (securedData.num) securedData.num = encryptSensitive(securedData.num);
+      if (securedData.no) securedData.no = encryptSensitive(securedData.no);
     } else if (sectionId === 'bank') {
       if (securedData.acc) securedData.acc = encryptSensitive(securedData.acc);
       if (securedData.upi) securedData.upi = encryptSensitive(securedData.upi);
@@ -1347,10 +1405,17 @@ class DatabaseManager {
         ...(d.id.pan ? { pan: maskPan(d.id.pan) } : {}),
       };
     }
+    if (d.aad) {
+      outD.aad = {
+        ...d.aad,
+        ...(d.aad.no ? { no: maskAadhaar(d.aad.no) } : {}),
+      };
+    }
     if (d.dl) {
       outD.dl = {
         ...d.dl,
         ...(d.dl.num ? { num: maskDl(d.dl.num) } : {}),
+        ...(d.dl.no ? { no: maskDl(d.dl.no) } : {}),
       };
     }
     if (d.bank) {
@@ -1374,10 +1439,17 @@ class DatabaseManager {
         ...(d.id.pan ? { pan: decryptSensitive(d.id.pan) } : {}),
       };
     }
+    if (d.aad) {
+      outD.aad = {
+        ...d.aad,
+        ...(d.aad.no ? { no: decryptSensitive(d.aad.no) } : {}),
+      };
+    }
     if (d.dl) {
       outD.dl = {
         ...d.dl,
         ...(d.dl.num ? { num: decryptSensitive(d.dl.num) } : {}),
+        ...(d.dl.no ? { no: decryptSensitive(d.dl.no) } : {}),
       };
     }
     if (d.bank) {
@@ -1388,6 +1460,39 @@ class DatabaseManager {
       };
     }
     return { ...record, D: outD };
+  }
+
+  async rotateAllDriverEncryptionKeys() {
+    const regs = this.getAllDriverRegistrations();
+    let updatedRecords = 0;
+    let rotatedFields = 0;
+    const rotateField = (obj, key) => {
+      if (!obj || !obj[key]) return;
+      const res = reencryptSensitive(obj[key]);
+      if (res.rotated) {
+        obj[key] = res.value;
+        rotatedFields += 1;
+        return true;
+      }
+      return false;
+    };
+    for (const [phone, rec] of Object.entries(regs)) {
+      if (!rec || !rec.D) continue;
+      let dirty = false;
+      dirty = rotateField(rec.D.id, 'aad') || dirty;
+      dirty = rotateField(rec.D.id, 'pan') || dirty;
+      dirty = rotateField(rec.D.aad, 'no') || dirty;
+      dirty = rotateField(rec.D.dl, 'num') || dirty;
+      dirty = rotateField(rec.D.dl, 'no') || dirty;
+      dirty = rotateField(rec.D.bank, 'acc') || dirty;
+      dirty = rotateField(rec.D.bank, 'upi') || dirty;
+      if (dirty) {
+        updatedRecords += 1;
+        await this.syncDriverRegistrationToPostgres(phone, rec);
+      }
+    }
+    if (updatedRecords > 0) this.save();
+    return { updatedRecords, rotatedFields };
   }
 
   isTokenRevoked(jti) {
@@ -1546,6 +1651,8 @@ class DatabaseManager {
     if (this.pgPool && this.isPostgresConnected) {
       try {
         await this.pgPool.query('UPDATE rides SET user_id = NULL WHERE user_id = $1', [userId]);
+        await this.pgPool.query('DELETE FROM saved_places WHERE user_id = $1', [userId]);
+        await this.pgPool.query('DELETE FROM emergency_contacts WHERE user_id = $1', [userId]);
         await this.pgPool.query('DELETE FROM device_tokens WHERE role = $1 AND (target_id = $2 OR phone = $3)', ['passenger', userId, tenPhone || '']);
         await this.pgPool.query('DELETE FROM users WHERE id = $1', [userId]);
       } catch (err) {
@@ -1621,6 +1728,40 @@ class DatabaseManager {
     this.save();
   }
 
+  async addSavedPlaceForUser(userId, place) {
+    const places = this.getUserPlaces(userId);
+    places.push(place);
+    this.saveUserPlaces(userId, places);
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO saved_places (id, user_id, type, name, address, coords)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (id) DO UPDATE SET type = EXCLUDED.type, name = EXCLUDED.name, address = EXCLUDED.address, coords = EXCLUDED.coords`,
+          [place.id, userId, place.type || 'favorite', place.name, place.address, JSON.stringify(place.coords || { x: 50, y: 50 })]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] addSavedPlaceForUser warning:', err.message);
+      }
+    }
+    return place;
+  }
+
+  async deleteSavedPlaceForUser(userId, placeId) {
+    const places = this.getUserPlaces(userId);
+    const exists = places.some((p) => p.id === placeId);
+    if (!exists) return false;
+    this.saveUserPlaces(userId, places.filter((p) => p.id !== placeId));
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query('DELETE FROM saved_places WHERE id = $1 AND user_id = $2', [placeId, userId]);
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] deleteSavedPlaceForUser warning:', err.message);
+      }
+    }
+    return true;
+  }
+
   getUserContacts(userId) {
     if (!userId) return [];
     if (!this.data.userContacts) this.data.userContacts = {};
@@ -1635,6 +1776,40 @@ class DatabaseManager {
     if (!this.data.userContacts) this.data.userContacts = {};
     this.data.userContacts[userId] = contacts;
     this.save();
+  }
+
+  async addEmergencyContactForUser(userId, contact) {
+    const contacts = this.getUserContacts(userId);
+    contacts.push(contact);
+    this.saveUserContacts(userId, contacts);
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO emergency_contacts (id, user_id, name, phone, relation, share_live)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, relation = EXCLUDED.relation, share_live = EXCLUDED.share_live`,
+          [contact.id, userId, contact.name, contact.phone, contact.relation || 'Family', contact.shareLive !== false]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] addEmergencyContactForUser warning:', err.message);
+      }
+    }
+    return contact;
+  }
+
+  async deleteEmergencyContactForUser(userId, contactId) {
+    const contacts = this.getUserContacts(userId);
+    const exists = contacts.some((c) => c.id === contactId);
+    if (!exists) return false;
+    this.saveUserContacts(userId, contacts.filter((c) => c.id !== contactId));
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query('DELETE FROM emergency_contacts WHERE id = $1 AND user_id = $2', [contactId, userId]);
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] deleteEmergencyContactForUser warning:', err.message);
+      }
+    }
+    return true;
   }
 
   async submitDriverRegistration(phone) {

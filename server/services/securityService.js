@@ -162,15 +162,35 @@ export function verifyToken(token, { expectedRoles = null, isRevoked = null } = 
 }
 
 /* ---------- AES-256-GCM Authenticated Encryption for PII ---------- */
+function deriveKey32(rawKey) {
+  return crypto.createHash('sha256').update(String(rawKey).trim(), 'utf8').digest();
+}
+
 function getEncryptionKey32() {
   const raw = (process.env.DATA_ENCRYPTION_KEY || '').trim();
   if (raw) {
-    return crypto.createHash('sha256').update(raw, 'utf8').digest();
+    return deriveKey32(raw);
   }
   if (process.env.NODE_ENV === 'production') {
     throw new Error('FATAL: DATA_ENCRYPTION_KEY environment variable must be set in production.');
   }
   return EPHEMERAL_ENC_KEY;
+}
+
+function getDecryptionKeys32() {
+  const keys = [getEncryptionKey32()];
+  const prevRaw = [
+    process.env.DATA_ENCRYPTION_PREVIOUS_KEYS || '',
+    process.env.DATA_ENCRYPTION_PREVIOUS_KEY || '',
+  ]
+    .filter(Boolean)
+    .join(',');
+  prevRaw
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .forEach((k) => keys.push(deriveKey32(k)));
+  return keys;
 }
 
 export function isEncryptedValue(val) {
@@ -189,22 +209,46 @@ export function encryptSensitive(plaintext) {
   return `enc:v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`;
 }
 
+function decryptWithKey(parts, key) {
+  const [, , ivB64, tagB64, dataB64] = parts;
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(dataB64, 'base64url')),
+    decipher.final(),
+  ]);
+  return decrypted.toString('utf8');
+}
+
 export function decryptSensitive(ciphertext) {
   if (!isEncryptedValue(ciphertext)) return ciphertext || '';
   const parts = ciphertext.split(':');
   if (parts.length !== 5) return '';
+  for (const key of getDecryptionKeys32()) {
+    try {
+      return decryptWithKey(parts, key);
+    } catch {
+      // Try next key in rotation chain
+    }
+  }
+  return '';
+}
+
+export function reencryptSensitive(ciphertext) {
+  if (!ciphertext) return { value: ciphertext, rotated: false };
+  if (!isEncryptedValue(ciphertext)) {
+    return { value: encryptSensitive(ciphertext), rotated: true };
+  }
+  const parts = ciphertext.split(':');
+  if (parts.length !== 5) return { value: ciphertext, rotated: false };
+  const primary = getEncryptionKey32();
   try {
-    const [, , ivB64, tagB64, dataB64] = parts;
-    const key = getEncryptionKey32();
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataB64, 'base64url')),
-      decipher.final(),
-    ]);
-    return decrypted.toString('utf8');
+    decryptWithKey(parts, primary);
+    return { value: ciphertext, rotated: false };
   } catch {
-    return '';
+    const plain = decryptSensitive(ciphertext);
+    if (!plain) return { value: ciphertext, rotated: false };
+    return { value: encryptSensitive(plain), rotated: true };
   }
 }
 

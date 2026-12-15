@@ -1,37 +1,30 @@
 # FG DRIVO Security Operations, Backup & Incident Response Runbook
 
-> **Verification Notice:** Automated scheduled backups and off-site snapshots are **not verified active** on the current Railway project unless enabled in Railway's Postgres Pro plan / scheduled backup cron. Do not assume managed backups exist until verified in the Railway Dashboard (**Postgres -> Backups**).
+> **Verification Notice:** Railway automated volume backups (`DAILY` / `WEEKLY` / `MONTHLY`) require upgrading `ASHFAR's Projects` to the **Railway Pro** plan. Because the current workspace is not on Pro, `Postgres` shows **0 scheduled Railway volume backups**. Enable Pro backups or run the encrypted off-project backup workflow below on a private operator host.
 
 ---
 
 ## 1. PostgreSQL Backup & Restore Verification Procedure
 
-### Manual / Scheduled Logical Backup (`pg_dump`)
-Run from a secure operator shell or scheduled backup runner with `DATABASE_URL` set (never commit dumps to Git):
+### Option A — Railway Pro Automated Volume Backups
+1. Upgrade the workspace to Railway Pro and enable a `DAILY` schedule on `Postgres`.
+2. Verify restore quarterly by restoring a snapshot into a temporary isolated Railway Postgres service and checking row counts.
+
+### Option B — Off-Project Encrypted Logical Backup & Restore Verify (Works Without Local `pg_dump`)
+Run from a restricted private environment inside your VPC / secure operator host with `DATABASE_URL` and `BACKUP_PASSPHRASE` (>= 16 chars) set:
 
 ```bash
-pg_dump "$DATABASE_URL" --format=custom --no-owner --no-acl -f "fgdrivo-$(date +%F-%H%M).dump"
+npm run db:backup -- /secure/restricted/fgdrivo-backup-$(date +%F).fgbackup
+RESTORE_TEST_DATABASE_URL="postgres://..." npm run db:restore-verify -- /secure/restricted/fgdrivo-backup-$(date +%F).fgbackup
 ```
 
-Encrypt backups before uploading to off-site object storage (e.g., S3 / R2 / GCS with KMS encryption):
-
-```bash
-openssl enc -aes-256-cbc -pbkdf2 -salt -in fgdrivo-backup.dump -out fgdrivo-backup.dump.enc -pass env:BACKUP_PASSPHRASE
-shred -u fgdrivo-backup.dump
-```
-
-### Restore Drill Procedure (Verify Quarterly)
-1. Provision a fresh temporary PostgreSQL database (`RESTORE_TEST_DATABASE_URL`).
-2. Decrypt backup artifact:
-   `openssl enc -d -aes-256-cbc -pbkdf2 -in fgdrivo-backup.dump.enc -out restore.dump -pass env:BACKUP_PASSPHRASE`
-3. Restore schema and rows:
-   `pg_restore --clean --if-exists --no-owner --no-acl -d "$RESTORE_TEST_DATABASE_URL" restore.dump`
-4. Verify table row counts (`users`, `drivers`, `driver_registrations`, `rides`, `transactions`, `device_tokens`, `ride_messages`, `sos_alerts`, `revoked_tokens`, `audit_logs`).
-5. Delete temporary database and wipe `restore.dump`.
+- Store `.fgbackup` files strictly outside the Railway project and Git (e.g., restricted KMS-encrypted S3 / GCS / private encrypted volume with `chmod 600`), never inside this repository.
+- Also works with standard `pg_dump` / `pg_restore` across all tables:
+  `users`, `drivers`, `driver_registrations`, `rides`, `transactions`, `device_tokens`, `ride_messages`, `sos_alerts`, `revoked_tokens`, `audit_logs`, `support_tickets`, `saved_places`, `emergency_contacts`.
 
 ---
 
-## 2. Incident Response Playbook
+## 2. Incident Response & Zero-Downtime Key Rotation
 
 ### A. Secret Rotation (`JWT_SECRET`, `ADMIN_TOKEN_SECRET`, `ADMIN_PASSCODE`, `DATA_ENCRYPTION_KEY`)
 1. **Token Signing Secrets (`JWT_SECRET`, `ADMIN_TOKEN_SECRET`)**:
@@ -39,8 +32,18 @@ shred -u fgdrivo-backup.dump
    - Update Railway Variables and redeploy. Rotating `JWT_SECRET` / `ADMIN_TOKEN_SECRET` immediately invalidates all active Customer, Driver, and Admin tokens across the fleet.
 2. **Admin Passcode (`ADMIN_PASSCODE`)**:
    - Rotate immediately in Railway Variables (minimum 12+ random chars).
-3. **KYC Encryption Key (`DATA_ENCRYPTION_KEY`)**:
-   - Keep old key temporarily only during an offline migration script that decrypts `driver_registrations.details` fields (`id.aad`, `id.pan`, `dl.num`, `bank.acc`, `bank.upi`) with the old key and re-encrypts with the new key, then remove the old key.
+3. **Zero-Downtime KYC Encryption Key Rotation (`DATA_ENCRYPTION_KEY`)**:
+   1. Keep your old value in `DATA_ENCRYPTION_PREVIOUS_KEYS=<OLD_KEY>` (comma-separated supported) and set `DATA_ENCRYPTION_KEY=<NEW_KEY>` in Railway Variables.
+   2. Deploy: `decryptSensitive()` automatically decrypts existing records using `DATA_ENCRYPTION_PREVIOUS_KEYS` while new writes encrypt under `<NEW_KEY>`.
+   3. Run `npm run db:rotate-keys` against `DATABASE_URL` to re-encrypt all existing `driver_registrations` fields (`id.aad`, `id.pan`, `aad.no`, `dl.num`, `dl.no`, `bank.acc`, `bank.upi`) under `<NEW_KEY>`.
+   4. Remove `DATA_ENCRYPTION_PREVIOUS_KEYS` after confirming all rows rotated cleanly.
+
+---
+
+## 3. PostgreSQL Access Controls & TLS Hardening
+- **Network Isolation:** Verified `Postgres` in Railway (`fg-drivo-platform`) has **no public TCP proxy** enabled; traffic travels over Railway's private network.
+- **TLS:** Production refuses `sslmode=disable` on non-local hosts; set `PG_SSL_CA` and `PG_STRICT_SSL=true` to enforce certificate verification when connecting across external networks.
+- **Least-Privilege Application Role:** Run SQL migrations/DDL with an admin credential, and configure the runtime `DATABASE_URL` with a scoped role (`fgdrivo_app`) granted only `SELECT, INSERT, UPDATE, DELETE` on application tables (no `SUPERUSER`, `CREATEDB`, or `CREATEROLE`).
 
 ### B. Forced Logout & Account Compromise
 1. **Single Session Revocation**: Call `POST /api/auth/logout`, `POST /api/driver/auth/logout`, or `POST /api/admin/logout` with the bearer token to persist `jti` into PostgreSQL `revoked_tokens`.
