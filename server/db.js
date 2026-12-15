@@ -435,6 +435,20 @@ class DatabaseManager {
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS support_tickets (
+          id VARCHAR(64) PRIMARY KEY,
+          actor_role VARCHAR(24) NOT NULL,
+          actor_id VARCHAR(128) NOT NULL,
+          actor_phone VARCHAR(32),
+          category VARCHAR(80) NOT NULL,
+          message TEXT NOT NULL,
+          ride_id VARCHAR(64),
+          status VARCHAR(24) DEFAULT 'open',
+          resolution_note TEXT,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
         ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
         UPDATE users SET wallet_balance = 0.00 WHERE (wallet_balance = 250.00 OR wallet_balance = 195.00) AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id AND transactions.type = 'credit');
 
@@ -936,6 +950,22 @@ class DatabaseManager {
         createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
       }));
 
+      // Load support tickets
+      const supRes = await this.pgPool.query('SELECT * FROM support_tickets ORDER BY created_at DESC LIMIT 200');
+      this.data.supportTickets = supRes.rows.map((r) => ({
+        id: r.id,
+        actorRole: r.actor_role,
+        actorId: r.actor_id,
+        actorPhone: r.actor_phone || '',
+        category: r.category,
+        message: r.message,
+        rideId: r.ride_id || '',
+        status: r.status || 'open',
+        resolutionNote: r.resolution_note || '',
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+        updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString(),
+      }));
+
       console.log('\x1b[32m[PostgreSQL Engine]\x1b[0m State synchronized from cloud database.');
     } catch (err) {
       console.warn('\x1b[33m[PostgreSQL Engine]\x1b[0m Sync warning:', err.message);
@@ -1427,6 +1457,130 @@ class DatabaseManager {
 
   getAuditLogs(limit = 100) {
     return (this.data.auditLogs || []).slice(0, limit);
+  }
+
+  async addSupportTicket({ actorRole = 'passenger', actorId = '', actorPhone = '', category, message, rideId = '' }) {
+    if (!Array.isArray(this.data.supportTickets)) this.data.supportTickets = [];
+    const now = new Date().toISOString();
+    const ticket = {
+      id: `TKT-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+      actorRole,
+      actorId: String(actorId),
+      actorPhone: this.normalizePhone10(actorPhone) || String(actorPhone || ''),
+      category: String(category).trim().slice(0, 80),
+      message: String(message).trim().slice(0, 1000),
+      rideId: String(rideId || '').trim().slice(0, 64),
+      status: 'open',
+      resolutionNote: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.supportTickets.unshift(ticket);
+    if (this.data.supportTickets.length > 500) this.data.supportTickets.length = 500;
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO support_tickets (id, actor_role, actor_id, actor_phone, category, message, ride_id, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [ticket.id, ticket.actorRole, ticket.actorId, ticket.actorPhone, ticket.category, ticket.message, ticket.rideId || null, ticket.status]
+        );
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] addSupportTicket warning:', err.message);
+      }
+    }
+    return ticket;
+  }
+
+  getSupportTicketsForActor({ actorRole, actorId, actorPhone }) {
+    const list = this.data.supportTickets || [];
+    const tenPhone = this.normalizePhone10(actorPhone);
+    return list.filter((t) => {
+      if (actorRole && t.actorRole !== actorRole) return false;
+      if (actorId && t.actorId === String(actorId)) return true;
+      if (tenPhone && this.normalizePhone10(t.actorPhone) === tenPhone) return true;
+      return false;
+    });
+  }
+
+  async deleteCustomerAccount(userId) {
+    if (!userId) return false;
+    const existing = this.data.users ? this.data.users[userId] : null;
+    const tenPhone = existing ? this.normalizePhone10(existing.phone) : '';
+    const emailKey = existing?.email ? String(existing.email).trim().toLowerCase() : '';
+
+    if (this.data.users) {
+      delete this.data.users[userId];
+      if (tenPhone) delete this.data.users[tenPhone];
+      if (emailKey) delete this.data.users[emailKey];
+    }
+    if (this.data.userWallets) delete this.data.userWallets[userId];
+    if (this.data.userPlaces) delete this.data.userPlaces[userId];
+    if (this.data.userContacts) delete this.data.userContacts[userId];
+    if (Array.isArray(this.data.deviceTokens)) {
+      this.data.deviceTokens = this.data.deviceTokens.filter(
+        (d) => !(d.role === 'passenger' && (d.targetId === userId || (tenPhone && this.normalizePhone10(d.phone) === tenPhone)))
+      );
+    }
+    if (Array.isArray(this.data.rides)) {
+      this.data.rides.forEach((r) => {
+        if (r && r.userId === userId) {
+          r.userId = 'DELETED_USER';
+          r.riderName = 'Deleted Account';
+          r.riderPhone = '';
+        }
+      });
+    }
+    if (this.data.activeRides) {
+      Object.values(this.data.activeRides).forEach((r) => {
+        if (r && r.userId === userId && ['completed', 'cancelled'].includes(r.status)) {
+          r.userId = 'DELETED_USER';
+          r.riderName = 'Deleted Account';
+          r.riderPhone = '';
+        }
+      });
+    }
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query('UPDATE rides SET user_id = NULL WHERE user_id = $1', [userId]);
+        await this.pgPool.query('DELETE FROM device_tokens WHERE role = $1 AND (target_id = $2 OR phone = $3)', ['passenger', userId, tenPhone || '']);
+        await this.pgPool.query('DELETE FROM users WHERE id = $1', [userId]);
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] deleteCustomerAccount warning:', err.message);
+      }
+    }
+    return true;
+  }
+
+  async deleteDriverAccount(phone) {
+    const cleanPhone = this.normalizePhone10(phone);
+    if (!cleanPhone) return false;
+    if (this.data.driverRegistrations) {
+      delete this.data.driverRegistrations[cleanPhone];
+    }
+    if (Array.isArray(this.data.drivers)) {
+      this.data.drivers = this.data.drivers.filter((d) => this.normalizePhone10(d.phone) !== cleanPhone);
+    }
+    if (Array.isArray(this.data.deviceTokens)) {
+      this.data.deviceTokens = this.data.deviceTokens.filter(
+        (d) => !(d.role === 'driver' && this.normalizePhone10(d.phone) === cleanPhone)
+      );
+    }
+    this.save();
+
+    if (this.pgPool && this.isPostgresConnected) {
+      try {
+        await this.pgPool.query('DELETE FROM driver_registrations WHERE phone = $1', [cleanPhone]);
+        await this.pgPool.query("DELETE FROM drivers WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1", [cleanPhone]);
+        await this.pgPool.query("DELETE FROM device_tokens WHERE role = 'driver' AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1", [cleanPhone]);
+      } catch (err) {
+        console.warn('[PostgreSQL Engine] deleteDriverAccount warning:', err.message);
+      }
+    }
+    return true;
   }
 
   getUserWallet(userId) {

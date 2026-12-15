@@ -37,6 +37,7 @@ import rideActionRoutes from './routes/rideAction.js';
 import notificationsRoutes from './routes/notifications.js';
 import routesRoutes from './routes/routes.js';
 import adminRoutes from './routes/admin.js';
+import supportRoutes from './routes/support.js';
 import { PushService } from './services/pushService.js';
 import { db } from './db.js';
 
@@ -148,6 +149,7 @@ app.use('/api/driver', driverRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/routes', routesRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/support', supportRoutes);
 
 // 5. Minimal Public Health Check (detailed diagnostics live on /api/admin/health)
 app.get('/api/health', (req, res) => {

@@ -55,4 +55,35 @@ export class UserController {
       user,
     });
   }
+
+  static async deleteAccount(req, res) {
+    const user = req.authUser || (await db.getUserFromReq(req));
+    if (!user || !user.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+
+    const activeRide = db.getAllActiveRides().find(
+      (r) => r && r.userId === user.id && !['completed', 'cancelled'].includes(r.status)
+    );
+    if (activeRide) {
+      throw new ApiError('Please complete or cancel your ongoing ride before deleting your account.', 409);
+    }
+
+    if (req.auth?.jti) {
+      await db.revokeToken(req.auth.jti, req.auth.exp);
+    }
+    await db.deleteCustomerAccount(user.id);
+    await db.addAuditLog({
+      actorRole: 'passenger',
+      actorId: user.id,
+      action: 'USER_ACCOUNT_DELETED',
+      target: user.id,
+      correlationId: req.correlationId || '',
+    });
+
+    return res.json({
+      success: true,
+      message: 'Account and personal data deleted. Anonymized trip records remain only where required for receipts/audit.',
+    });
+  }
 }

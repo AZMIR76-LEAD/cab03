@@ -76,7 +76,7 @@ class SocketClient {
           const parsed = JSON.parse(storedUser);
           if (parsed?.phone) this.socket.emit('user:subscribe', { phone: parsed.phone });
         }
-      } catch {}
+      } catch { }
     });
 
     this.socket.on('disconnect', (reason) => {

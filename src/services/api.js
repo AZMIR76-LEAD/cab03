@@ -179,4 +179,14 @@ export const RideXAPI = {
     method: 'POST',
     body: JSON.stringify(payload),
   }),
+
+  // Support Tickets & Unified Helpline
+  getSupportTickets: () => request('/support/tickets'),
+  createSupportTicket: (ticket) => request('/support/tickets', {
+    method: 'POST',
+    body: JSON.stringify(ticket),
+  }),
+
+  // Account Deletion
+  deleteAccount: () => request('/user/account', { method: 'DELETE' }),
 };

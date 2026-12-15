@@ -27,8 +27,9 @@ export class WalletController {
           date: new Date(row.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
           amount: parseFloat(row.amount),
           type: row.type,
-          status: row.status,
+          status: row.status || 'Successful',
           gatewayRef: row.gateway_ref,
+          utr: row.gateway_ref,
         }));
       } catch (err) {
         console.warn('PostgreSQL wallet fetch error:', err.message);

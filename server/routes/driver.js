@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db.js';
-import { CITY_INFO, RIDE_STATUSES } from '../config/constants.js';
+import { CITY_INFO, RIDE_STATUSES, SUPPORT_INFO } from '../config/constants.js';
 import { emitRideEvent, emitDriverTelemetry, emitAdminEvent } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { SMSService } from '../services/smsService.js';
@@ -49,7 +49,8 @@ router.get('/config', (req, res) => {
     showDropBeforeAccept: true,
     telemetryIntervalSeconds: 4,
     emergencyHotline: '112',
-    supportHotline: '+91 451 242 8800',
+    supportHotline: SUPPORT_INFO.hotline,
+    supportTel: SUPPORT_INFO.tel,
   };
 
   res.setHeader('Cache-Control', 'public, max-age=300');
@@ -387,6 +388,38 @@ router.get('/:phone/feedback', requireDriver, requireSelfPhone('phone'), (req, r
   const feedbacks = db.get('driverFeedback') || {};
   const driverFeedbacks = feedbacks[cleanPhone] || [];
   res.json({ success: true, feedback: driverFeedbacks });
+});
+
+router.delete('/:phone/account', requireDriver, requireSelfPhone('phone'), sensitiveActionLimiter, async (req, res) => {
+  const cleanPhone = normalizePhone10(req.params.phone);
+  const activeRide = db.getAllActiveRides().find(
+    (r) =>
+      r &&
+      !['completed', 'cancelled'].includes(r.status) &&
+      normalizePhone10(r.driver?.phone || '') === cleanPhone
+  );
+  if (activeRide) {
+    return res.status(409).json({
+      success: false,
+      error: 'Complete or cancel your active trip before deleting your partner account.',
+    });
+  }
+
+  if (req.auth?.jti) {
+    await db.revokeToken(req.auth.jti, req.auth.exp);
+  }
+  await db.deleteDriverAccount(cleanPhone);
+  await db.addAuditLog({
+    actorRole: 'driver',
+    actorId: cleanPhone,
+    action: 'DRIVER_ACCOUNT_DELETED',
+    target: cleanPhone,
+    correlationId: req.correlationId || '',
+  });
+  return res.json({
+    success: true,
+    message: 'Partner account and KYC data removed cleanly.',
+  });
 });
 
 // 6. Offer Acceptance / Decline (Authenticated Driver)

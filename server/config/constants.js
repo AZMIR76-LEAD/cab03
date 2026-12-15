@@ -89,3 +89,9 @@ export const RIDE_LIFECYCLE_STEPS = [
 export const TAX_RATE = 0.05; // 5% GST for mobility
 export const PLATFORM_FEE = 15.0; // ₹15 platform booking fee
 export const DEFAULT_PROMO_DISCOUNT = 20.0; // ₹20 first ride / loyalty discount
+
+export const SUPPORT_INFO = {
+  hotline: '+91 451 242 8800',
+  tel: '+914512428800',
+  hours: '24/7',
+};

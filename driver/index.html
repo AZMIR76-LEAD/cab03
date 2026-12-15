@@ -1059,6 +1059,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         </div>
 
         <button type="button" class="btn red" id="out" data-t>Logout from Partner App</button>
+        <button type="button" class="btn soft" id="del-acc" style="margin-top:10px;border:1.5px dashed #DC2626;color:#B91C1C;background:#FFF5F5" data-t>Delete Partner Account &amp; Data</button>
       </div>
     </main>
 
@@ -2134,9 +2135,48 @@ $("mfol").onclick = $("q-loc").onclick = function(){
 };
 $("q-sup").onclick = function(){
   openModal(t("24x7 Partner Helpline"),
-    '<div style="text-align:center;padding:8px 0"><div style="font-size:36px;margin-bottom:8px">&#128222;</div>'+
-    '<b>FG DRIVO Partner Support</b><p style="font-size:13px;color:var(--muted);margin:6px 0 14px">Dedicated driver partner helpdesk for trips, KYC &amp; payouts.</p>'+
-    '<a href="tel:180036376486" class="btn" style="text-decoration:none">Call 1800-363-76486</a></div>');
+    '<div style="text-align:center;padding:4px 0 10px"><div style="font-size:32px;margin-bottom:6px">&#128222;</div>'+
+    '<b>FG DRIVO Partner Support</b><p style="font-size:12.5px;color:var(--muted);margin:4px 0 12px">Dedicated partner helpdesk for trips, KYC &amp; payouts.</p>'+
+    '<a href="tel:+914512428800" class="btn" style="text-decoration:none;margin-bottom:12px">Call +91 451 242 8800</a></div>'+
+    '<div style="border-top:1px solid var(--border);padding-top:12px">'+
+      '<b style="font-size:13px;color:var(--p);display:block;margin-bottom:6px">Raise a Support Ticket</b>'+
+      '<select id="sup-cat" style="width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--border);margin-bottom:8px;font-size:13px">'+
+        '<option value="Payout / Earnings">Payout / Earnings</option>'+
+        '<option value="KYC &amp; Documents">KYC &amp; Documents</option>'+
+        '<option value="Trip / Fare Issue">Trip / Fare Issue</option>'+
+        '<option value="App / Account">App / Account</option>'+
+      '</select>'+
+      '<textarea id="sup-msg" rows="3" placeholder="Describe your issue (min 5 chars)..." style="width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--border);margin-bottom:8px;font-size:13px;font-family:inherit;box-sizing:border-box"></textarea>'+
+      '<button type="button" class="btn soft" id="sup-send" style="margin-bottom:8px">Submit Support Ticket</button>'+
+      '<div id="sup-st" style="font-size:12px;margin-bottom:8px"></div>'+
+      '<div id="sup-list" style="max-height:140px;overflow-y:auto"></div>'+
+    '</div>');
+  function loadSupTickets(){
+    var listEl = $("sup-list"); if(!listEl) return;
+    listEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">Loading tickets...</div>';
+    api("GET","/api/support/tickets",null,function(res){
+      var tks = (res && res.tickets) || [];
+      if(!tks.length){ listEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">No previous tickets raised.</div>'; return; }
+      listEl.innerHTML = tks.slice(0,5).map(function(tk){
+        return '<div class="li" style="padding:8px 0"><span><b>'+esc(tk.id)+' &middot; '+esc(tk.category)+'</b><small>'+esc(tk.message)+'</small></span><em style="font-style:normal;font-size:11px;font-weight:800;color:var(--p)">'+esc((tk.status||"open").toUpperCase())+'</em></div>';
+      }).join("");
+    });
+  }
+  loadSupTickets();
+  $("sup-send").onclick = function(){
+    var cat = $("sup-cat").value, msg = ($("sup-msg").value||"").trim(), st = $("sup-st");
+    if(msg.length < 5){ st.innerHTML = '<span style="color:#DC2626">Enter at least 5 characters.</span>'; return; }
+    st.innerHTML = '<span style="color:var(--muted)">Sending...</span>';
+    api("POST","/api/support/tickets",{category:cat,message:msg,rideId:S.rid||""},function(res){
+      if(res && res.success && res.ticket){
+        $("sup-msg").value = "";
+        st.innerHTML = '<span style="color:#15803D;font-weight:700">'+esc(res.message)+'</span>';
+        loadSupTickets();
+      } else {
+        st.innerHTML = '<span style="color:#DC2626">'+esc((res&&res.error)||"Unable to submit ticket right now.")+'</span>';
+      }
+    });
+  };
 };
 $("q-sos").onclick = function(){
   if(confirm(t("Send emergency SOS alert to FG DRIVO & 112 nationwide network?"))){
@@ -2892,6 +2932,18 @@ $("out").onclick = function(){
   sheet("");
   forceDriverLogout("Signed out securely. Local caches cleared.");
 };
+$("del-acc").onclick = function(){
+  if(!S.ph) return;
+  if(!confirm(t("Permanently delete your FG DRIVO partner account, profile, and stored KYC documents? This cannot be undone."))) return;
+  api("DELETE","/api/driver/"+encodeURIComponent(S.ph)+"/account",{},function(res){
+    if(res && res.err){
+      toast(res.error || "Unable to delete partner account right now.");
+      return;
+    }
+    sheet("");
+    forceDriverLogout("Partner account and local KYC data permanently deleted.");
+  });
+};
 
 /* ---------- Slide-out Navigation Drawer & Modal ---------- */
 function openModal(title, body){
@@ -2944,7 +2996,7 @@ $("dwp").onclick = function(e){
   else if(k==="set") promptServerUrl();
   else if(k==="out") $("out").click();
   else if(k==="noti"){
-    openModal("Partner Alerts", '<div style="color:var(--muted);font-size:13px">Loading alerts...</div>');
+    openModal("Partner Alerts", '<div id="mob"><div style="color:var(--muted);font-size:13px">Loading alerts...</div></div>');
     api("GET","/api/notifications?role=driver&phone="+encodeURIComponent(S.ph||""),null,function(res){
       var list = (res && res.notifications) || [];
       if(!list.length){

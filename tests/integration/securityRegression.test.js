@@ -13,6 +13,8 @@ import ridesRoutes from '../../server/routes/rides.js';
 import rideActionRoutes from '../../server/routes/rideAction.js';
 import notificationsRoutes from '../../server/routes/notifications.js';
 import routesRoutes from '../../server/routes/routes.js';
+import userRoutes from '../../server/routes/user.js';
+import supportRoutes from '../../server/routes/support.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { db } from '../../server/db.js';
 import { initSocketServer } from '../../server/services/socketService.js';
@@ -49,6 +51,8 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     app.use('/api/ride', rideActionRoutes);
     app.use('/api/notifications', notificationsRoutes);
     app.use('/api/routes', routesRoutes);
+    app.use('/api/user', userRoutes);
+    app.use('/api/support', supportRoutes);
     app.use(errorHandler);
 
     server = http.createServer(app);
@@ -350,5 +354,65 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     assert.ok(driverHtml.includes("var CO = {};"), 'Driver app must not hardcode pre-approved partners in client code');
     assert.ok(!driverHtml.includes('placeholder="CVV"'), 'Driver settlement modal must not collect raw CVV');
     assert.ok(driverHtml.includes('localStorage.removeItem("fgdb")'), 'Driver logout must wipe local KYC cache');
+    assert.ok(!screenReg.includes('Fallback offline credit'), 'Wallet top-up must never fabricate offline credits on failure');
+    assert.ok(screenReg.includes('+91 451 242 8800'), 'Customer Help screen must expose canonical support hotline');
+    assert.ok(driverHtml.includes('+91 451 242 8800') && !driverHtml.includes('180036376486'), 'Driver app must use unified support hotline without stale 1800 number');
+    assert.ok(driverHtml.includes('<div id="mob">'), 'Driver Partner Alerts modal must provide #mob container');
+    assert.ok(screenReg.includes('Delete Account & Personal Data'), 'Customer Settings must expose discoverable account deletion');
+    assert.ok(driverHtml.includes('id="del-acc"'), 'Driver Profile must expose discoverable account deletion');
+  });
+
+  it('persists support tickets per actor, unifies hotline, and deletes customer & driver accounts cleanly', async () => {
+    const infoRes = await fetch(`${baseUrl}/api/support/info`);
+    assert.equal(infoRes.status, 200);
+    const infoJson = await infoRes.json();
+    assert.equal(infoJson.hotline, '+91 451 242 8800');
+
+    const unauthTicket = await fetch(`${baseUrl}/api/support/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'Payment', message: 'Unauth test message' }),
+    });
+    assert.equal(unauthTicket.status, 401);
+
+    const createPassTicket = await fetch(`${baseUrl}/api/support/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenUserA}` },
+      body: JSON.stringify({ category: 'Payment', message: 'Checking fare breakdown receipt.' }),
+    });
+    assert.equal(createPassTicket.status, 201);
+    const ticketBody = await createPassTicket.json();
+    assert.equal(ticketBody.ticket.status, 'open');
+
+    // Driver B cannot see User A's support ticket
+    const driverTicketsRes = await fetch(`${baseUrl}/api/support/tickets`, {
+      headers: { Authorization: `Bearer ${tokenDriverB}` },
+    });
+    const driverTicketsJson = await driverTicketsRes.json();
+    assert.ok(!driverTicketsJson.tickets.some((t) => t.id === ticketBody.ticket.id));
+
+    // Passenger User B deletes their own account and token is immediately revoked
+    const delUserRes = await fetch(`${baseUrl}/api/user/account`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokenUserB}` },
+    });
+    assert.equal(delUserRes.status, 200);
+
+    const profileAfterDelete = await fetch(`${baseUrl}/api/user/profile`, {
+      headers: { Authorization: `Bearer ${tokenUserB}` },
+    });
+    assert.equal(profileAfterDelete.status, 401);
+
+    // Driver B deletes own account and token is immediately revoked
+    const delDriverRes = await fetch(`${baseUrl}/api/driver/${driverB}/account`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokenDriverB}` },
+    });
+    assert.equal(delDriverRes.status, 200);
+
+    const driverAfterDelete = await fetch(`${baseUrl}/api/driver/${driverB}`, {
+      headers: { Authorization: `Bearer ${tokenDriverB}` },
+    });
+    assert.equal(driverAfterDelete.status, 401);
   });
 });

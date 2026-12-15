@@ -246,8 +246,8 @@ export default function App() {
           token: pushTok,
           platform: window.Capacitor?.isNativePlatform?.() ? 'android' : 'web',
           deviceName: navigator.userAgent?.includes('Android') ? 'Android Passenger App' : 'Web Passenger Client',
-        }).catch(() => {});
-      } catch {}
+        }).catch(() => { });
+      } catch { }
     };
 
     registerCustomerPush();
@@ -259,7 +259,7 @@ export default function App() {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification(payload.title || 'FG DRIVO', { body: payload.body || '' });
         }
-      } catch {}
+      } catch { }
     });
 
     return () => {
