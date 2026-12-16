@@ -1,28 +1,72 @@
 package com.fgdrivo.customer;
 
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.os.Build;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.Window;
-import android.widget.FrameLayout;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private static final int COLOR_STATUS_PURPLE = Color.parseColor("#241052");
+    private static final int COLOR_CANVAS_WHITE = Color.parseColor("#FFFFFF");
+
+    private void applyDecorBandBackground() {
+        Window window = getWindow();
+        if (window == null) return;
+        View decorView = window.getDecorView();
+        if (decorView == null) return;
+
+        // Paint ONLY the status-bar inset band (#241052) and keep the rest white (#FFFFFF)
+        // Capacitor SystemBars already handles systemBars + IME padding on decorView once;
+        // never attach a second IME padding listener to android.R.id.content.
+        decorView.post(() -> {
+            Drawable bandDrawable = new Drawable() {
+                private final Paint paint = new Paint();
+
+                @Override
+                public void draw(Canvas canvas) {
+                    Rect b = getBounds();
+                    int top = Math.max(0, decorView.getPaddingTop());
+                    if (top > 0) {
+                        paint.setColor(COLOR_STATUS_PURPLE);
+                        canvas.drawRect(b.left, b.top, b.right, b.top + top, paint);
+                    }
+                    paint.setColor(COLOR_CANVAS_WHITE);
+                    canvas.drawRect(b.left, b.top + top, b.right, b.bottom, paint);
+                }
+
+                @Override
+                public void setAlpha(int alpha) {}
+
+                @Override
+                public void setColorFilter(ColorFilter colorFilter) {}
+
+                @Override
+                @SuppressWarnings("deprecation")
+                public int getOpacity() {
+                    return PixelFormat.OPAQUE;
+                }
+            };
+            decorView.setBackground(bandDrawable);
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();
-        window.setStatusBarColor(Color.parseColor("#241052"));
-        window.setNavigationBarColor(Color.parseColor("#FFFFFF"));
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(COLOR_STATUS_PURPLE);
+        window.setNavigationBarColor(COLOR_CANVAS_WHITE);
 
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
@@ -32,50 +76,16 @@ public class MainActivity extends BridgeActivity {
 
         View content = findViewById(android.R.id.content);
         if (content != null) {
-            // Keep app/keyboard padding background white so keyboard transitions never expose a dark purple blanket
-            content.setBackgroundColor(Color.parseColor("#FFFFFF"));
+            content.setBackgroundColor(COLOR_CANVAS_WHITE);
+            content.setPadding(0, 0, 0, 0);
         }
 
-        if (Build.VERSION.SDK_INT < 35) {
-            // Let Android's native adjustResize handle IME resizing cleanly once without double bottom padding
-            WindowCompat.setDecorFitsSystemWindows(window, true);
-            return;
-        }
+        applyDecorBandBackground();
+    }
 
-        WindowCompat.setDecorFitsSystemWindows(window, false);
-        View decorView = window.getDecorView();
-        View statusBarScrim = new View(this);
-        statusBarScrim.setBackgroundColor(Color.parseColor("#241052"));
-        if (decorView instanceof ViewGroup) {
-            ((ViewGroup) decorView).addView(
-                statusBarScrim,
-                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP)
-            );
-        }
-
-        if (content != null) {
-            ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
-                Insets sysBars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars()
-                    | WindowInsetsCompat.Type.displayCutout()
-                );
-                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-
-                ViewGroup.LayoutParams lp = statusBarScrim.getLayoutParams();
-                if (lp != null && lp.height != sysBars.top) {
-                    lp.height = sysBars.top;
-                    statusBarScrim.setLayoutParams(lp);
-                }
-
-                int fullHeight = getWindowManager().getCurrentWindowMetrics().getBounds().height();
-                int rootHeight = v.getRootView() != null ? v.getRootView().getHeight() : 0;
-                boolean rootAlreadyResized = fullHeight > 0 && rootHeight > 0 && (fullHeight - rootHeight) >= (ime.bottom / 2);
-                int imeBottom = (ime.bottom > 0 && !rootAlreadyResized) ? ime.bottom : 0;
-                int bottom = Math.max(sysBars.bottom, imeBottom);
-
-                v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottom);
-                return WindowInsetsCompat.CONSUMED;
-            });
-        }
+    @Override
+    public void onResume() {
+        super.onResume();
+        applyDecorBandBackground();
     }
 }
