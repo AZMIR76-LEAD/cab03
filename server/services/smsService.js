@@ -14,6 +14,16 @@ export class SMSService {
     const rawDigits = String(phone || '').replace(/[^0-9]/g, '');
     const indian10Digits = rawDigits.slice(-10);
 
+    // 0. EXPLICIT MOCK MODE (never call external SMS/n8n providers when provider === 'mock')
+    if (provider === 'mock') {
+      return {
+        success: true,
+        provider: 'mock',
+        message: 'SMS gateway running in mock mode (set SMS_API_KEY and SMS_GATEWAY_PROVIDER to enable live SMS).',
+        demoCode: code,
+      };
+    }
+
     // 1. FAST2SMS (India - DLT / Quick SMS / OTP API)
     if (provider === 'fast2sms' && apiKey) {
       try {
