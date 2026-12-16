@@ -709,5 +709,25 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     } finally {
       await new Promise((resolve) => n8nMockServer.close(resolve));
     }
+
+    // 5. Both Android MainActivity classes must avoid painting content dark purple (#241052) or double-shrinking IME insets
+    const custMain = fs.readFileSync(
+      path.join(root, 'android/app/src/main/java/com/fgdrivo/customer/MainActivity.java'),
+      'utf8'
+    );
+    const drvMain = fs.readFileSync(
+      path.join(root, 'driver/android/app/src/main/java/com/fgdrivo/driver/MainActivity.java'),
+      'utf8'
+    );
+    assert.ok(
+      !custMain.includes('content.setBackgroundColor(Color.parseColor("#241052"))'),
+      'Customer MainActivity content background must not be dark purple'
+    );
+    assert.ok(
+      !drvMain.includes('content.setBackgroundColor(Color.parseColor("#241052"))'),
+      'Driver MainActivity content background must not be dark purple'
+    );
+    assert.ok(custMain.includes('rootAlreadyResized') && custMain.includes('Build.VERSION.SDK_INT < 35'));
+    assert.ok(drvMain.includes('rootAlreadyResized') && drvMain.includes('Build.VERSION.SDK_INT < 35'));
   });
 });

@@ -1,9 +1,13 @@
 package com.fgdrivo.driver;
 
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.FrameLayout;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -17,7 +21,6 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();
-        WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.parseColor("#241052"));
         window.setNavigationBarColor(Color.parseColor("#FFFFFF"));
 
@@ -29,15 +32,48 @@ public class MainActivity extends BridgeActivity {
 
         View content = findViewById(android.R.id.content);
         if (content != null) {
-            content.setBackgroundColor(Color.parseColor("#241052"));
+            // Keep app/keyboard padding background white so keyboard transitions never expose a dark purple blanket
+            content.setBackgroundColor(Color.parseColor("#F6F3FC"));
+        }
+
+        if (Build.VERSION.SDK_INT < 35) {
+            // Let Android's native adjustResize handle IME resizing cleanly once without double bottom padding
+            WindowCompat.setDecorFitsSystemWindows(window, true);
+            return;
+        }
+
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        View decorView = window.getDecorView();
+        View statusBarScrim = new View(this);
+        statusBarScrim.setBackgroundColor(Color.parseColor("#241052"));
+        if (decorView instanceof ViewGroup) {
+            ((ViewGroup) decorView).addView(
+                statusBarScrim,
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP)
+            );
+        }
+
+        if (content != null) {
             ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
-                Insets bars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.statusBars()
-                    | WindowInsetsCompat.Type.navigationBars()
+                Insets sysBars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
                     | WindowInsetsCompat.Type.displayCutout()
-                    | WindowInsetsCompat.Type.ime()
                 );
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+
+                ViewGroup.LayoutParams lp = statusBarScrim.getLayoutParams();
+                if (lp != null && lp.height != sysBars.top) {
+                    lp.height = sysBars.top;
+                    statusBarScrim.setLayoutParams(lp);
+                }
+
+                int fullHeight = getWindowManager().getCurrentWindowMetrics().getBounds().height();
+                int rootHeight = v.getRootView() != null ? v.getRootView().getHeight() : 0;
+                boolean rootAlreadyResized = fullHeight > 0 && rootHeight > 0 && (fullHeight - rootHeight) >= (ime.bottom / 2);
+                int imeBottom = (ime.bottom > 0 && !rootAlreadyResized) ? ime.bottom : 0;
+                int bottom = Math.max(sysBars.bottom, imeBottom);
+
+                v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottom);
                 return WindowInsetsCompat.CONSUMED;
             });
         }

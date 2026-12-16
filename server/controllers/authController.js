@@ -101,6 +101,11 @@ export class AuthController {
 
     // Dispatch via SMS Gateway / n8n Webhook
     const dispatchResult = await SMSService.sendOtp({ phone: cleanPhone, code, provider, webhookUrl: serverWebhookUrl });
+    if (!dispatchResult || dispatchResult.success === false) {
+      otpStore.delete(lookupKey);
+      if (tenDigits) otpStore.delete(tenDigits);
+      throw new ApiError(dispatchResult?.error || 'Failed to dispatch verification OTP via SMS gateway.', 502);
+    }
 
     // If external gateway generated a specific OTP, sync it
     const activeCode = dispatchResult.code || code;
@@ -113,14 +118,12 @@ export class AuthController {
     // Never transmit the plain OTP code over the wire in HTTP response body
     return res.json({
       success: true,
-      message: dispatchResult.error
-        ? `SMS/n8n Gateway: ${dispatchResult.error}`
-        : 'Verification OTP dispatched successfully.',
+      message: 'Verification OTP dispatched successfully.',
       maskedPhone,
       expiresInSeconds: appConfig.auth.otpExpiryMinutes * 60,
       provider: dispatchResult.provider || provider,
-      deliveryStatus: dispatchResult.success === false ? 'failed' : 'sent',
-      gatewayError: dispatchResult.error || null,
+      deliveryStatus: 'sent',
+      gatewayError: null,
     });
   }
 

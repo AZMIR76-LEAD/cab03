@@ -122,6 +122,22 @@ export default function App() {
 
   historyStackRef.current = historyStack;
 
+  // Ensure focused mobile inputs scroll cleanly into view above the keyboard
+  useEffect(() => {
+    const onFocusIn = (e) => {
+      const el = e.target;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
+        setTimeout(() => {
+          try {
+            el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          } catch (err) { }
+        }, 250);
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+
   // Sync active screen to localStorage and URL hash
   useEffect(() => {
     if (typeof window !== 'undefined' && currentMobileScreen) {

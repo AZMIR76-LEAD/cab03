@@ -87,10 +87,16 @@ html, body {
 /* Applies to all devices under 768px or standalone/PWA mode */
 @media (max-width: 768px), (display-mode: standalone), (display-mode: fullscreen) {
   html, body {
+    height: 100% !important;
     background-color: #FFFFFF !important;
   }
 
+  #root, #driver-root {
+    height: 100% !important;
+  }
+
   .fg-drivo-app-wrapper {
+    height: 100% !important;
     background-color: #FFFFFF !important;
     align-items: stretch !important;
     justify-content: stretch !important;
@@ -102,9 +108,7 @@ html, body {
     max-width: 100vw !important;
     min-width: 100vw !important;
     height: 100% !important;
-    height: 100vh !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
+    max-height: 100% !important;
     border-radius: 0 !important;
     border: none !important;
     box-shadow: none !important;

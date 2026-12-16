@@ -639,6 +639,8 @@ export function Screen03Login({ onNavigate }) {
         position: 'relative',
         minHeight: '100%',
         overflowX: 'hidden',
+        overflowY: 'auto',
+        WebkitOverflowScrolling: 'touch',
       }}
     >
       {/* Invisible Firebase Recaptcha Container (must not be display:none) */}
@@ -1866,6 +1868,8 @@ export function Screen04OTP({ onNavigate }) {
         justifyContent: 'space-between',
         backgroundColor: '#FFFFFF',
         padding: '24px 20px',
+        overflowY: 'auto',
+        WebkitOverflowScrolling: 'touch',
       }}
     >
       {/* Blinking Cursor Animation */}
