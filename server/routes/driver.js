@@ -88,15 +88,22 @@ router.post('/auth/send-otp', otpSendLimiter, async (req, res) => {
       error: dispatchResult?.error || 'Failed to send verification OTP via SMS gateway.',
     });
   }
-  if (dispatchResult.code && dispatchResult.code !== code) {
-    driverOtpStore.get(cleanDigits).code = String(dispatchResult.code);
+  const activeCode = dispatchResult.code ? String(dispatchResult.code) : code;
+  if (activeCode !== code) {
+    driverOtpStore.get(cleanDigits).code = activeCode;
   }
 
-  // Security: do not leak OTP in HTTP response
+  const exposeTestOtp =
+    process.env.NODE_ENV !== 'production' &&
+    isDemoAuthAllowed() &&
+    process.env.ALLOW_DEMO_OTP === 'true';
+
+  // Never leak OTP in production HTTP responses
   return res.json({
     success: true,
     provider: dispatchResult.provider || 'mock',
     message: 'OTP dispatched successfully via SMS gateway.',
+    ...(exposeTestOtp ? { demoCode: activeCode, isDemoOtp: true } : {}),
   });
 });
 

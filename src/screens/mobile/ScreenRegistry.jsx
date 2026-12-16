@@ -519,7 +519,8 @@ export function Screen03Login({ onNavigate }) {
       GLOBAL_AUTH_MODE = mode;
       GLOBAL_LATEST_OTP = '';
 
-      await RideXAPI.sendOtp({ phone: cleanPhone, email: socialEmail, mode });
+      const otpRes = await RideXAPI.sendOtp({ phone: cleanPhone, email: socialEmail, mode });
+      GLOBAL_LATEST_OTP = otpRes?.demoCode ? String(otpRes.demoCode) : '';
       setSocialLoading(false);
       setSocialModal(null);
       onNavigate('s04_otp');
@@ -571,7 +572,8 @@ export function Screen03Login({ onNavigate }) {
           }
         }
 
-        await RideXAPI.sendOtp({ email: cleanEmail, mode: authMode });
+        const otpRes = await RideXAPI.sendOtp({ email: cleanEmail, mode: authMode });
+        GLOBAL_LATEST_OTP = otpRes?.demoCode ? String(otpRes.demoCode) : '';
         setIsSubmitting(false);
         onNavigate('s04_otp');
       } catch (err) {
@@ -619,7 +621,8 @@ export function Screen03Login({ onNavigate }) {
         }
       }
 
-      await RideXAPI.sendOtp({ phone: cleanPhone, mode: authMode });
+      const otpRes = await RideXAPI.sendOtp({ phone: cleanPhone, mode: authMode });
+      GLOBAL_LATEST_OTP = otpRes?.demoCode ? String(otpRes.demoCode) : '';
       setIsSubmitting(false);
       onNavigate('s04_otp');
     } catch (err) {
@@ -1773,6 +1776,7 @@ export function Screen04OTP({ onNavigate }) {
     ? '+91 ••••• •••••'
     : currentPhone.replace(/(\d{2})\d{4}(\d{4})/, '$1••••$2');
   const [otpCode, setOtpCode] = useState('');
+  const [demoOtpHint, setDemoOtpHint] = useState(() => GLOBAL_LATEST_OTP || '');
   const [isInputFocused, setIsInputFocused] = useState(true);
   const [countdown, setCountdown] = useState(28);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -1835,6 +1839,8 @@ export function Screen04OTP({ onNavigate }) {
           return;
         }
         proceedSuccess(res.token, res.user);
+        GLOBAL_LATEST_OTP = '';
+        setDemoOtpHint('');
       })
       .catch((err) => {
         setIsVerifying(false);
@@ -1851,10 +1857,17 @@ export function Screen04OTP({ onNavigate }) {
         ? { email: GLOBAL_USER_EMAIL, mode: GLOBAL_AUTH_MODE }
         : { phone: currentPhone, mode: GLOBAL_AUTH_MODE };
       const res = await RideXAPI.sendOtp(payload);
-      if (res && (res.code || res.demoCode)) {
-        GLOBAL_LATEST_OTP = res.code || res.demoCode;
+      if (res && res.demoCode) {
+        const nextHint = String(res.demoCode);
+        GLOBAL_LATEST_OTP = nextHint;
+        setDemoOtpHint(nextHint);
+      } else {
+        GLOBAL_LATEST_OTP = '';
+        setDemoOtpHint('');
       }
     } catch (err) {
+      setHasError(true);
+      setErrorMessage(err?.message || 'Unable to resend OTP. Please try again.');
       console.warn('[FG DRIVO] Resend OTP error:', err.message);
     }
   };
@@ -1893,9 +1906,32 @@ export function Screen04OTP({ onNavigate }) {
         <h1 style={{ fontSize: '26px', fontWeight: 800, color: '#24153F', marginBottom: '8px' }}>
           Verify your number
         </h1>
-        <p style={{ fontSize: '14px', color: '#6B5B7D', marginBottom: '28px' }}>
+        <p style={{ fontSize: '14px', color: '#6B5B7D', marginBottom: demoOtpHint ? '14px' : '28px' }}>
           We sent a 6-digit confirmation code to <span style={{ color: '#5427A8', fontWeight: 700 }}>{maskedPhone}</span>
         </p>
+
+        {demoOtpHint && (
+          <div
+            style={{
+              marginBottom: '18px',
+              padding: '10px 14px',
+              borderRadius: '12px',
+              backgroundColor: '#FFF7D1',
+              border: '1.5px solid #F5C400',
+              color: '#24153F',
+              fontSize: '13px',
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <span>Test Mode OTP (SMS paused)</span>
+            <span style={{ fontFamily: 'monospace', fontSize: '16px', fontWeight: 900, letterSpacing: '2px', color: '#5427A8' }}>
+              {demoOtpHint}
+            </span>
+          </div>
+        )}
 
         {/* 6-digit OTP Inputs with Single Native Overlay Input: Native Backspace Always Works */}
         <div

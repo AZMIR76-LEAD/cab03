@@ -870,6 +870,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     <div class="card otp-card">
       <form id="otp-form" novalidate>
         <label for="otp" style="font-size:13.5px;font-weight:800;color:var(--muted)" data-t>Enter the verification code sent to your mobile</label>
+        <div id="o-demo" class="hide" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--y-soft);border:1.5px solid var(--y);color:var(--p-deep);font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:space-between"></div>
         <div class="otp-box">
           <input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" enterkeyhint="done" placeholder="------" required>
         </div>
@@ -1483,6 +1484,15 @@ $("auth-form").onsubmit = function(e){
     $("o-s").textContent = "+91 " + d;
     $("otp").value = "";
     $("oer").textContent = "";
+    if(res && res.demoCode){
+      S.demoOtp = String(res.demoCode);
+      $("o-demo").innerHTML = '<span>Test Mode OTP (SMS paused)</span><strong style="font-family:monospace;font-size:16px;letter-spacing:2px;color:var(--p)">'+esc(S.demoOtp)+'</strong>';
+      $("o-demo").classList.remove("hide");
+    } else {
+      S.demoOtp = "";
+      $("o-demo").textContent = "";
+      $("o-demo").classList.add("hide");
+    }
     go("s-otp");
     startOtpTimer();
     setTimeout(function(){$("otp").focus()},120);
@@ -1507,6 +1517,15 @@ function startOtpTimer(){
             $("oer").textContent = (res && res.error) || t("Failed to resend OTP.");
           } else {
             $("oer").textContent = "";
+            if(res.demoCode){
+              S.demoOtp = String(res.demoCode);
+              $("o-demo").innerHTML = '<span>Test Mode OTP (SMS paused)</span><strong style="font-family:monospace;font-size:16px;letter-spacing:2px;color:var(--p)">'+esc(S.demoOtp)+'</strong>';
+              $("o-demo").classList.remove("hide");
+            } else {
+              S.demoOtp = "";
+              $("o-demo").textContent = "";
+              $("o-demo").classList.add("hide");
+            }
           }
         });
         startOtpTimer();

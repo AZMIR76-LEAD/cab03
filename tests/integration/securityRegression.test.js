@@ -725,5 +725,51 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     assert.ok(!drvMain.includes('WindowInsetsCompat.Type.ime()'));
     assert.ok(custMain.includes('content.setPadding(0, 0, 0, 0)'));
     assert.ok(drvMain.includes('content.setPadding(0, 0, 0, 0)'));
+
+    // 6. Demo OTP display is strictly disabled in production, and only active when NODE_ENV!==production & ALLOW_DEMO_OTP=true
+    const origNodeEnv = process.env.NODE_ENV;
+    const origAllowDemo = process.env.ALLOW_DEMO_OTP;
+    const origSmsProv = process.env.SMS_GATEWAY_PROVIDER;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOW_DEMO_OTP = 'true';
+      process.env.SMS_GATEWAY_PROVIDER = 'mock';
+      const prodLeakCheck = await fetch(`${baseUrl}/api/driver/auth/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '9888811111' }),
+      });
+      assert.equal(prodLeakCheck.status, 200);
+      const prodJson = await prodLeakCheck.json();
+      assert.equal(prodJson.demoCode, undefined);
+
+      process.env.NODE_ENV = 'staging';
+      process.env.ALLOW_DEMO_OTP = 'true';
+      process.env.SMS_GATEWAY_PROVIDER = 'mock';
+      const stagingRes = await fetch(`${baseUrl}/api/driver/auth/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '9888822222' }),
+      });
+      assert.equal(stagingRes.status, 200);
+      const stagingJson = await stagingRes.json();
+      assert.match(String(stagingJson.demoCode), /^\d{6}$/);
+
+      const verifyRes = await fetch(`${baseUrl}/api/driver/auth/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '9888822222', code: stagingJson.demoCode }),
+      });
+      assert.equal(verifyRes.status, 200);
+      const verifyJson = await verifyRes.json();
+      assert.ok(verifyJson.token && verifyJson.token.startsWith('fgv1.'));
+    } finally {
+      if (origNodeEnv !== undefined) process.env.NODE_ENV = origNodeEnv;
+      else delete process.env.NODE_ENV;
+      if (origAllowDemo !== undefined) process.env.ALLOW_DEMO_OTP = origAllowDemo;
+      else delete process.env.ALLOW_DEMO_OTP;
+      if (origSmsProv !== undefined) process.env.SMS_GATEWAY_PROVIDER = origSmsProv;
+      else delete process.env.SMS_GATEWAY_PROVIDER;
+    }
   });
 });

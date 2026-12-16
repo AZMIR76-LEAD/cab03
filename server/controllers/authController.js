@@ -115,7 +115,13 @@ export class AuthController {
       if (tenDigits) otpStore.set(tenDigits, storeEntry);
     }
 
-    // Never transmit the plain OTP code over the wire in HTTP response body
+    // Only expose test OTP when explicitly running outside production with ALLOW_DEMO_OTP=true
+    const exposeTestOtp =
+      process.env.NODE_ENV !== 'production' &&
+      isDemoAuthAllowed() &&
+      process.env.ALLOW_DEMO_OTP === 'true';
+
+    // Never transmit the plain OTP code over the wire in production
     return res.json({
       success: true,
       message: 'Verification OTP dispatched successfully.',
@@ -124,6 +130,7 @@ export class AuthController {
       provider: dispatchResult.provider || provider,
       deliveryStatus: 'sent',
       gatewayError: null,
+      ...(exposeTestOtp ? { demoCode: activeCode, isDemoOtp: true } : {}),
     });
   }
 
