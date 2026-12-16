@@ -94,13 +94,21 @@ export class SMSService {
         });
 
         const data = await response.json().catch(() => ({}));
-        console.log(`\x1b[32m[n8n Automation Gateway]\x1b[0m Workflow executed:`, data);
-
+        if (response.ok && data?.success !== false && !data?.error) {
+          console.log(`\x1b[32m[n8n Automation Gateway]\x1b[0m Workflow executed:`, data);
+          return {
+            success: true,
+            provider: 'n8n',
+            data,
+            code: data.code || data.otp || code,
+          };
+        }
+        const errMsg = data?.message || data?.error || `n8n webhook returned HTTP ${response.status}`;
+        console.warn(`\x1b[31m[n8n Automation Gateway]\x1b[0m Webhook error (HTTP ${response.status}):`, errMsg);
         return {
-          success: true,
+          success: false,
           provider: 'n8n',
-          data,
-          code: data.code || data.otp || code,
+          error: errMsg,
         };
       } catch (err) {
         console.error(`\x1b[31m[n8n Automation Gateway]\x1b[0m Webhook network error:`, err.message);

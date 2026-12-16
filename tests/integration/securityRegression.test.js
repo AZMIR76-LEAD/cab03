@@ -30,6 +30,7 @@ import {
 } from '../../server/services/securityService.js';
 import { encryptBackupPayload, decryptBackupPayload } from '../../server/scripts/backupPostgres.js';
 import { verifyRazorpaySignature } from '../../server/controllers/walletController.js';
+import { SMSService } from '../../server/services/smsService.js';
 import crypto from 'crypto';
 
 describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits & Socket Isolation', () => {
@@ -685,6 +686,28 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     } finally {
       db.pgPool = origPool;
       db.isPostgresConnected = origConnected;
+    }
+
+    // 4. n8n SMS gateway must fail closed when webhook returns HTTP 404/500 (e.g. inactive workflow / test URL)
+    const n8nMockServer = http.createServer((req, res) => {
+      res.statusCode = 404;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ code: 404, message: 'The requested webhook is not registered.' }));
+    });
+    await new Promise((resolve) => n8nMockServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = n8nMockServer.address();
+      const result = await SMSService.sendOtp({
+        phone: '6385675007',
+        code: '123456',
+        provider: 'n8n',
+        webhookUrl: `http://127.0.0.1:${port}/webhook-test/demo`,
+      });
+      assert.equal(result.success, false);
+      assert.equal(result.provider, 'n8n');
+      assert.match(String(result.error), /not registered/i);
+    } finally {
+      await new Promise((resolve) => n8nMockServer.close(resolve));
     }
   });
 });
