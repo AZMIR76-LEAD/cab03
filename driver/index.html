@@ -142,7 +142,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* ---------- 2. AUTH SCREEN ---------- */
 #s-auth{background:var(--bg)}
 .auth-hero{
-  position:relative;flex:none;padding:24px 20px 44px;color:var(--w);overflow:hidden;
+  position:relative;flex:none;padding:calc(20px + max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))) 20px 44px;color:var(--w);overflow:hidden;
   background:linear-gradient(145deg,rgba(24,9,59,.94),rgba(84,39,168,.88) 65%,rgba(126,82,214,.86)),
   url('login-city-car.jpg') center/cover no-repeat;
   border-radius:0 0 30px 30px;box-shadow:var(--shadow-lg);
@@ -235,7 +235,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* ---------- 3. OTP SCREEN ---------- */
 .sub-hdr{
   display:flex;align-items:center;justify-content:space-between;gap:12px;
-  padding:14px 16px;background:linear-gradient(135deg,var(--p-dark),var(--p));color:var(--w);
+  padding:calc(14px + max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))) 16px 14px;
+  background:linear-gradient(135deg,var(--p-dark),var(--p));color:var(--w);
   flex:none;box-shadow:0 6px 20px rgba(36,16,82,.25);
 }
 .sub-hdr h2{margin:0;font-size:17px;font-weight:900}
@@ -264,7 +265,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #frm{background:var(--bg);z-index:2150}
 .reg-hero{
   background:linear-gradient(145deg,var(--p-deep),var(--p) 65%,var(--v));
-  color:var(--w);padding:16px 16px 20px;border-radius:0 0 26px 26px;flex:none;
+  color:var(--w);padding:calc(16px + max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))) 16px 20px;border-radius:0 0 26px 26px;flex:none;
   box-shadow:0 10px 28px rgba(36,16,82,.28);
 }
 .reg-stepper{
@@ -1584,39 +1585,39 @@ var IT = [
     {k:"dob",l:"Date of birth",t:"date",x:function(v){var a=(Date.now()-new Date(v))/31557600000;return isNaN(a)||a<18?"Driver must be 18 or older":a>75?"Enter a valid date of birth":""}},
     {k:"gen",l:"Gender",t:"chips",o:["Male","Female","Other"]},
     {k:"bg",l:"Blood group",t:"chips",o:["O+","A+","B+","AB+","O-","A-","B-","AB-"]},
-    {k:"emg",l:"Emergency contact (+91)",t:"text",max:10,v:/^[6-9]\d{9}$/,m:"Enter valid 10-digit number",x:function(v){return v===S.ph?"Emergency contact must differ from your mobile":""}}
+    {k:"emg",l:"Emergency contact (+91)",t:"text",num:1,max:10,v:/^[6-9]\d{9}$/,m:"Enter valid 10-digit number",x:function(v){return v===S.ph?"Emergency contact must differ from your mobile":""}}
   ]],
   ["aad","Aadhaar Identity KYC",[
-    {k:"no",l:"12-digit Aadhaar number",t:"text",max:12,v:/^[2-9]\d{11}$/,m:"Enter valid 12-digit Aadhaar (starts with 2-9)"},
+    {k:"no",l:"12-digit Aadhaar number",t:"text",num:1,max:12,v:/^[2-9]\d{11}$/,m:"Enter valid 12-digit Aadhaar (starts with 2-9)"},
     {k:"f",l:"Aadhaar front side photo",t:"file"},
     {k:"b",l:"Aadhaar back side photo",t:"file"}
   ]],
   ["dl","Driving License & PSV Badge",[
-    {k:"no",l:"Licence number",t:"text",up:1,v:/^[A-Z]{2}[ -]?\d{2}[ -]?\d{4}[ -]?\d{5,8}$/,m:"Format: TN57 20240001234"},
+    {k:"no",l:"Licence number",t:"text",up:1,ph:"e.g. TN57 20240001234",v:/^[A-Z]{2}[ -]?\d{2}[A-Z ]?\d{4}[ -]?\d{5,8}$/,m:"Format: TN57 20240001234"},
     {k:"exp",l:"Licence valid till",t:"date",x:function(v){return new Date(v)<todayDate()?"Driving licence has expired":""}},
-    {k:"badge",l:"PSV / Commercial Badge No. (Optional)",t:"text",opt:1,up:1},
+    {k:"badge",l:"PSV / Commercial Badge No. (Optional)",t:"text",opt:1,up:1,ph:"e.g. PSV12345"},
     {k:"img",l:"Driving licence photo",t:"file"}
   ]],
   ["addr","Local Residential Address",[
     {k:"a1",l:"House / Door No. & Street",t:"text",v:/.{4,}/,m:"Enter door no. & street"},
     {k:"a2",l:"Area / Landmark",t:"text",v:/.{3,}/,m:"Enter nearby landmark"},
     {k:"city",l:"City / Town",t:"text",v:/.{2,}/,m:"Enter city"},
-    {k:"pin",l:"6-digit Pincode",t:"text",max:6,v:/^[1-9]\d{5}$/,m:"Enter valid 6-digit pincode"},
+    {k:"pin",l:"6-digit Pincode",t:"text",num:1,max:6,v:/^[1-9]\d{5}$/,m:"Enter valid 6-digit pincode"},
     {k:"st",l:"State",t:"select",o:["Tamil Nadu","Kerala","Karnataka","Andhra Pradesh","Puducherry"]}
   ]],
   ["city","Vehicle, RC & Permit Details",[
     {k:"c",l:"Operating city / Zone",t:"chips",o:["Dindigul","Chinnalapatti","Madurai","Palani","Kodaikanal"]},
     {k:"vt",l:"Vehicle category",t:"chips",o:["Mini","Sedan","SUV","Premium"]},
     {k:"model",l:"Vehicle make & model (e.g. Swift Dzire)",t:"text",v:/.{2,}/,m:"Enter car model"},
-    {k:"vn",l:"Vehicle registration number",t:"text",up:1,v:/^[A-Z]{2}[ -]?\d{2}[ -]?[A-Z]{1,3}[ -]?\d{4}$/,m:"Format: TN 57 AZ 4821"},
+    {k:"vn",l:"Vehicle registration number",t:"text",up:1,ph:"e.g. TN 57 AZ 4821",v:/^[A-Z]{2}[ -]?\d{2}[ -]?[A-Z]{1,3}[ -]?\d{4}$/,m:"Format: TN 57 AZ 4821"},
     {k:"vd",l:"Attachment type",t:"chips",o:["Independent driver","FG DRIVO fleet","Other vendor"]},
     {k:"rc",l:"RC Book / Insurance photo (Optional)",t:"file",opt:1}
   ]],
   ["bank","Bank / UPI Payout Account",[
     {k:"upi",l:"Primary UPI ID (for instant payouts)",t:"text",upi:1,v:/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/,m:"Format: name@okaxis"},
     {k:"holder",l:"Account holder name",t:"text",v:/.{2,}/,m:"Enter account holder name"},
-    {k:"acc",l:"Bank Account No. (Optional)",t:"text",opt:1,max:18},
-    {k:"ifsc",l:"IFSC Code (Optional)",t:"text",opt:1,up:1,max:11}
+    {k:"acc",l:"Bank Account No. (Optional)",t:"text",opt:1,num:1,max:18},
+    {k:"ifsc",l:"IFSC Code (Optional)",t:"text",opt:1,up:1,max:11,ph:"e.g. SBIN0001234"}
   ]]
 ];
 
@@ -1759,7 +1760,7 @@ function openSectionForm(idx){
       '</label>';
     } else {
       html += '<input class="inp" id="f_'+f.k+'" type="'+(f.t==="date"?"date":"text")+'" value="'+esc(v)+'"'+
-        (f.max?' maxlength="'+f.max+'"':'')+(f.k==="no"||f.k==="emg"||f.k==="pin"||f.k==="acc"?' inputmode="numeric"':'')+(f.upi?' autocapitalize="none" spellcheck="false" placeholder="yourname@okaxis"':'')+'>';
+        (f.max?' maxlength="'+f.max+'"':'')+(f.num?' inputmode="numeric"':(f.up?' inputmode="text" autocapitalize="characters" spellcheck="false"':''))+(f.ph?' placeholder="'+esc(f.ph)+'"':'')+(f.upi?' autocapitalize="none" spellcheck="false" placeholder="yourname@okaxis"':'')+'>';
       if(f.upi){
         html += '<div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm","@okhdfcbank"].map(function(h){return '<span class="upi-q" data-h="'+h+'">'+h+'</span>'}).join("")+'</div>';
       }
@@ -1800,7 +1801,7 @@ function openSectionForm(idx){
         });
       };
     } else {
-      if(f.max && f.k!=="ifsc") el.oninput = function(){this.value=this.value.replace(/\D/g,"");$("e_"+f.k).textContent=""};
+      if(f.num) el.oninput = function(){this.value=this.value.replace(/\D/g,"");$("e_"+f.k).textContent=""};
       else if(f.up) el.oninput = function(){this.value=this.value.toUpperCase();$("e_"+f.k).textContent=""};
       else el.oninput = function(){$("e_"+f.k).textContent=""};
       if(f.upi){

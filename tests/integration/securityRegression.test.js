@@ -377,6 +377,8 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     const drvIdxLocal = driverHtml.indexOf('if(isLocalDevHost())');
     assert.ok(drvIdxNative !== -1 && drvIdxLocal !== -1 && drvIdxNative < drvIdxLocal, 'Driver app getBackendBase() must check isNativeApp() before localhost');
     assert.ok(driverHtml.includes('background:var(--bg)'), 'Driver HTML body must not bleed dark purple behind resized keyboard');
+    assert.ok(driverHtml.includes('(f.num?\' inputmode="numeric"\''), 'Driver KYC form must scope numeric keyboard to explicit numeric fields only');
+    assert.ok(driverHtml.includes('{k:"no",l:"Licence number",t:"text",up:1'), 'Driver licence number must use alphanumeric text keyboard');
     const drvManifest = fs.readFileSync(path.join(root, 'driver/android/app/src/main/AndroidManifest.xml'), 'utf8');
     assert.ok(drvManifest.includes('adjustResize'), 'Driver AndroidManifest must use windowSoftInputMode=adjustResize');
   });
