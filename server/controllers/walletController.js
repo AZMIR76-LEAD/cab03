@@ -5,7 +5,7 @@ import { ApiError } from '../middleware/errorHandler.js';
 
 const pendingOrders = new Map(); // orderId -> { userId, amountInr, createdAt }
 
-function getRazorpayCredentials() {
+export function getRazorpayCredentials() {
   const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
   return { keyId, keySecret, configured: Boolean(keyId && keySecret) };

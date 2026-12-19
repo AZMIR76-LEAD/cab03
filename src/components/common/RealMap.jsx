@@ -142,6 +142,7 @@ export default function RealMap({
   className = '',
   safeTop = false,
   compact = false,
+  onRouteMeta = null,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -318,12 +319,16 @@ export default function RealMap({
         .then((data) => {
           if (cancelled || !data?.route || !mapInstanceRef.current) return;
           const rt = data.route;
-          setRouteMeta({
+          const metaPayload = {
             distanceKm: rt.distanceKm,
             durationMin: rt.durationMin,
             summary: rt.summary,
             provider: rt.provider,
-          });
+          };
+          setRouteMeta(metaPayload);
+          if (typeof onRouteMeta === 'function') {
+            onRouteMeta(metaPayload);
+          }
           clearRouteLayers();
 
           if (Array.isArray(rt.trafficSegments) && rt.trafficSegments.length) {

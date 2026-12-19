@@ -53,18 +53,39 @@ export class SafetyController {
   static async triggerSos(req, res) {
     const currentUser = req.authUser || (await db.getUserFromReq(req));
     if (!currentUser) throw new ApiError('Authentication required.', 401);
+    const { lat, lng, rideId: requestedRideId, isApproximate = false } = req.body || {};
     const userRides = db.getAllActiveRides().filter((r) => r.userId === currentUser.id);
-    const activeRide = userRides[0] || null;
+    const activeRide =
+      (requestedRideId ? userRides.find((r) => r.id === requestedRideId) : null) ||
+      userRides[0] ||
+      null;
     const contacts = db.getUserContacts(currentUser.id);
+
+    const hasValidBodyCoords =
+      Number.isFinite(Number(lat)) &&
+      Number.isFinite(Number(lng)) &&
+      Number(lat) >= -90 &&
+      Number(lat) <= 90 &&
+      Number(lng) >= -180 &&
+      Number(lng) <= 180;
+
+    const resolvedLat = hasValidBodyCoords
+      ? Number(lat)
+      : activeRide?.telematics?.driverCoords?.lat || activeRide?.pickupCoords?.lat || 10.3673;
+    const resolvedLng = hasValidBodyCoords
+      ? Number(lng)
+      : activeRide?.telematics?.driverCoords?.lng || activeRide?.pickupCoords?.lng || 77.9803;
 
     const savedAlert = await db.addSosAlert({
       actorType: 'passenger',
       actorPhone: currentUser?.phone || '',
       actorName: currentUser?.name || 'Passenger',
       rideId: activeRide ? activeRide.id : null,
-      lat: activeRide?.telematics?.driverCoords?.lat || activeRide?.pickupCoords?.lat || 10.3673,
-      lng: activeRide?.telematics?.driverCoords?.lng || activeRide?.pickupCoords?.lng || 77.9803,
-      note: activeRide ? `Passenger SOS during ride ${activeRide.id}` : 'Passenger 112 Safety Trigger',
+      lat: resolvedLat,
+      lng: resolvedLng,
+      note: activeRide
+        ? `Passenger SOS during ride ${activeRide.id}${isApproximate ? ' (Approximate Location)' : ''}`
+        : `Passenger 112 Safety Trigger${isApproximate ? ' (Approximate Location)' : ''}`,
     });
 
     const alertPayload = {
@@ -72,12 +93,13 @@ export class SafetyController {
       timestamp: savedAlert.createdAt,
       status: 'EMERGENCY_DISPATCH_TRIGGERED',
       rideId: activeRide ? activeRide.id : 'PATROL_STANDBY',
-      location: activeRide ? activeRide.pickup : 'Current User GPS Coordinates (Dindigul Zone)',
+      location: activeRide ? activeRide.pickup : `${resolvedLat.toFixed(4)}, ${resolvedLng.toFixed(4)}${isApproximate ? ' (Approximate)' : ' (Live GPS)'}`,
+      emergencyNumber: '112',
       authoritiesNotified: ['Dindigul City Police Control Room (112)', 'FG DRIVO 24/7 Safety Desk'],
       contactsAlerted: contacts.map((c) => ({
         name: c.name,
         phone: c.phone,
-        status: 'SMS & WhatsApp alert queued with live tracking URL',
+        status: 'Alert queued with location telemetry',
       })),
     };
 
@@ -96,7 +118,10 @@ export class SafetyController {
 
     return res.json({
       success: true,
-      message: 'Emergency SOS activated! Police dispatch (112) and trusted contacts alerted with live telemetry.',
+      alertId: savedAlert.id,
+      emergencyNumber: '112',
+      contactsAlertedCount: contacts.length,
+      message: 'Emergency SOS activated and logged with FG DRIVO Safety Desk. Dial 112 immediately for urgent response.',
       log: alertPayload,
     });
   }

@@ -166,6 +166,19 @@ html, body {
   }
 }
 
+/* Narrow Phone Safeguard (360px - 375px width screens) */
+@media (max-width: 375px) {
+  .fg-drivo-android-viewport {
+    overflow-x: hidden !important;
+  }
+  .fg-drivo-android-viewport h1 {
+    font-size: 1.25rem;
+  }
+  .fg-drivo-android-viewport h2 {
+    font-size: 1.05rem;
+  }
+}
+
 /* B. Standard modern phones (361px - 414px: iPhone 12/13/14/15/16, Galaxy S series) */
 @media (min-width: 361px) and (max-width: 414px) {
   :root {

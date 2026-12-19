@@ -1,9 +1,15 @@
 // FG DRIVO Web Audio Synthesized Chimes & Notifications
 // Uses native Web Audio API for zero-latency, zero-asset sound feedback
 
+import { getAppSettings } from './appSettings.js';
+
 class SoundEffectsManager {
   constructor() {
     this.ctx = null;
+  }
+
+  isEnabled() {
+    return getAppSettings().soundEnabled !== false;
   }
 
   getAudioContext() {
@@ -21,6 +27,7 @@ class SoundEffectsManager {
 
   // Two-tone arrival chime (A5 880Hz -> D6 1174Hz)
   playDriverArrived() {
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;
@@ -56,6 +63,7 @@ class SoundEffectsManager {
 
   // Melodic three-tone success chime for trip completion (D5 587Hz -> G5 784Hz -> C6 1046Hz)
   playTripCompleted() {
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;
@@ -82,6 +90,7 @@ class SoundEffectsManager {
 
   // Soft haptic-style button click tick
   playTick() {
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;
@@ -101,6 +110,7 @@ class SoundEffectsManager {
 
   // Uplifting brand startup chords for animated starting screen
   playStartup() {
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;

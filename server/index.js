@@ -38,6 +38,7 @@ import notificationsRoutes from './routes/notifications.js';
 import routesRoutes from './routes/routes.js';
 import adminRoutes from './routes/admin.js';
 import supportRoutes from './routes/support.js';
+import { RidesController } from './controllers/ridesController.js';
 import { PushService } from './services/pushService.js';
 import { db } from './db.js';
 
@@ -150,6 +151,22 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/routes', routesRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/support', supportRoutes);
+
+// Public read-only live trip share endpoint (token-scoped, no passenger PII)
+app.get('/api/track/:token', (req, res, next) => {
+  try {
+    return RidesController.getSharedTrack(req, res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Clean HTML landing view when shared /track/:token link is opened in browser
+app.get('/track/:token', (req, res) => {
+  const token = String(req.params.token || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FG DRIVO Live Trip Tracking</title><style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#F6F1FF;color:#24153F;padding:20px} .card{max-width:440px;margin:0 auto;background:#fff;border-radius:18px;padding:18px;border:1.5px solid #E5DFF0;box-shadow:0 8px 24px rgba(84,39,168,.12)} .hd{background:#5427A8;color:#fff;padding:14px 16px;border-radius:12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center} .badge{background:#F5C400;color:#24153F;font-weight:800;font-size:12px;padding:4px 10px;border-radius:99px} .row{padding:10px 0;border-bottom:1px solid #F0EAF8;font-size:14px} .row b{display:block;font-size:11px;color:#6B5B7D;text-transform:uppercase}</style></head><body><div class="card"><div class="hd"><strong>FG DRIVO Live Trip</strong><span class="badge" id="st">Loading...</span></div><div id="info">Fetching live telemetry...</div></div><script>function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]});}async function load(){try{var r=await fetch('/api/track/'+encodeURIComponent('${token}'));var d=await r.json();if(!r.ok||!d.ride){document.getElementById('st').textContent='Unavailable';document.getElementById('info').textContent=d.error||'Tracking link expired.';return;}var x=d.ride;document.getElementById('st').textContent=String(x.status||'active').replace(/_/g,' ').toUpperCase();document.getElementById('info').innerHTML='<div class="row"><b>Pickup</b>'+esc(x.pickup)+'</div><div class="row"><b>Destination</b>'+esc(x.destination)+'</div><div class="row"><b>Driver & Vehicle</b>'+esc(x.driverFirstName)+' · '+esc(x.vehicleModel||x.category)+' '+esc(x.licensePlate||'')+'</div><div class="row" style="border:0"><b>ETA & Distance</b>'+esc(x.etaMinutes||'--')+' min · '+esc(x.distanceKm||'--')+' km</div>';}catch(e){document.getElementById('st').textContent='Offline';document.getElementById('info').textContent='Unable to reach tracking server.';}}load();setInterval(load,8000);</script></body></html>`);
+});
 
 // 5. Minimal Public Health Check (detailed diagnostics live on /api/admin/health)
 app.get('/api/health', (req, res) => {

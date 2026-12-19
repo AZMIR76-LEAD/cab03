@@ -40,8 +40,9 @@ async function request(endpoint, options = {}) {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      const err = new Error(errData.error || `Request failed with status ${res.status}`);
+      const err = new Error(errData.error || errData.message || `Request failed with status ${res.status}`);
       err.status = res.status;
+      err.data = errData;
       throw err;
     }
 
@@ -98,12 +99,38 @@ export const RideXAPI = {
   }),
 
   // Rides & Pricing
-  getFareEstimates: (distanceKm = 7.8, durationMin = 22) =>
-    request(`/rides/estimate?distanceKm=${distanceKm}&durationMin=${durationMin}`),
+  getFareEstimates: ({ distanceKm, durationMin, originCoords, destCoords } = {}) => {
+    const params = new URLSearchParams();
+    if (Number.isFinite(Number(distanceKm)) && Number(distanceKm) > 0) params.set('distanceKm', String(distanceKm));
+    if (Number.isFinite(Number(durationMin)) && Number(durationMin) > 0) params.set('durationMin', String(durationMin));
+    if (Array.isArray(originCoords) && originCoords.length === 2) {
+      params.set('originLat', String(originCoords[0]));
+      params.set('originLng', String(originCoords[1]));
+    }
+    if (Array.isArray(destCoords) && destCoords.length === 2) {
+      params.set('destLat', String(destCoords[0]));
+      params.set('destLng', String(destCoords[1]));
+    }
+    return request(`/rides/estimate${params.toString() ? `?${params.toString()}` : ''}`);
+  },
 
   bookRide: (bookingData) => request('/rides/book', {
     method: 'POST',
     body: JSON.stringify(bookingData),
+  }),
+
+  createRidePaymentOrder: (rideId, payload) => request(`/ride/${encodeURIComponent(rideId)}/payment-order`, {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  }),
+
+  payRide: (rideId, payload) => request(`/ride/${encodeURIComponent(rideId)}/pay`, {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  }),
+
+  shareRideTrip: (rideId) => request(`/rides/${encodeURIComponent(rideId)}/share`, {
+    method: 'POST',
   }),
 
   getActiveRide: (rideId = '') => request(rideId ? `/rides/active?rideId=${encodeURIComponent(rideId)}` : '/rides/active'),
@@ -163,8 +190,9 @@ export const RideXAPI = {
   deleteEmergencyContact: (id) => request(`/safety/contacts/${id}`, {
     method: 'DELETE',
   }),
-  triggerSOS: () => request('/safety/sos', {
+  triggerSOS: (payload = {}) => request('/safety/sos', {
     method: 'POST',
+    body: JSON.stringify(payload),
   }),
 
   // Notifications & Push

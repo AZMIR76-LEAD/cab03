@@ -25,46 +25,21 @@ import { socketService } from '../../services/socket';
 import { sounds } from '../../utils/soundEffects';
 import { DeviceLocation, DEFAULT_FALLBACK_LOCATION } from '../../services/deviceLocation';
 import { FirebaseAuthService, isFirebaseConfigured } from '../../services/firebase';
+import { useAppSettings, getAppSettings, tr } from '../../utils/appSettings';
+import { computeRoadEstimate, calculateVehicleFare, shareLiveTripLink } from '../../utils/tripHelpers';
 
 // Global Bargaining State & Location Coordinates
-export let GLOBAL_BARGAIN_FARE = 198;
+export let GLOBAL_BARGAIN_FARE = null;
 export let GLOBAL_SELECTED_PAYMENT = 'pm-upi';
 export let GLOBAL_PICKUP_LOCATION = '';
 export let GLOBAL_PICKUP_COORDS = [10.3644, 77.9702];
 export let GLOBAL_USER_GPS_COORDS = null;
 export let GLOBAL_DESTINATION_LOCATION = '';
 export let GLOBAL_DESTINATION_COORDS = null;
-let GLOBAL_MANUAL_PICKUP_LOCKED = false;
-
-export function setGlobalDestinationCoords(coords) {
-  if (Array.isArray(coords) && coords.length === 2) {
-    GLOBAL_DESTINATION_COORDS = coords;
-  }
-}
-
-export function applyAutoGpsFix(lat, lng, fullAddress = '', force = false) {
-  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
-  const coords = [Number(lat), Number(lng)];
-  GLOBAL_USER_GPS_COORDS = coords;
-  if (force) GLOBAL_MANUAL_PICKUP_LOCKED = false;
-  if (!GLOBAL_MANUAL_PICKUP_LOCKED || force) {
-    GLOBAL_PICKUP_COORDS = coords;
-    if (fullAddress) {
-      GLOBAL_PICKUP_LOCATION = String(fullAddress).split(',').slice(0, 2).join(',').trim();
-    } else if (!GLOBAL_PICKUP_LOCATION) {
-      GLOBAL_PICKUP_LOCATION = `${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}`;
-    }
-  }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('fg:gps-updated', {
-      detail: {
-        coords: GLOBAL_PICKUP_COORDS,
-        userCoords: GLOBAL_USER_GPS_COORDS,
-        address: GLOBAL_PICKUP_LOCATION,
-      },
-    }));
-  }
-}
+export let GLOBAL_GPS_META = { isFallback: false, permission: 'prompt', reason: '', accuracy: null };
+export let GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
+export let GLOBAL_SELECTED_HISTORY_RIDE = null;
+export let GLOBAL_LAST_RECEIPT = null;
 export let GLOBAL_PAYMENT_RETURN_SCREEN = 's13_fare_estimate';
 export let GLOBAL_USER_PHONE = '';
 export let GLOBAL_USER_NAME = '';
@@ -75,6 +50,81 @@ export let GLOBAL_FIREBASE_CONFIRMATION = null;
 export let GLOBAL_LATEST_OTP = '';
 export let GLOBAL_ACTIVE_RIDE = null;
 export let GLOBAL_ACTIVE_DRIVER = null;
+let GLOBAL_MANUAL_PICKUP_LOCKED = false;
+
+export function setGlobalDestinationCoords(coords) {
+  if (Array.isArray(coords) && coords.length === 2) {
+    GLOBAL_DESTINATION_COORDS = coords;
+  }
+}
+
+export function setRouteEstimateMeta(meta) {
+  if (!meta) return;
+  const dist = Number(meta.distanceKm);
+  const dur = Math.round(Number(meta.durationMin));
+  if (Number.isFinite(dist) && dist > 0) {
+    GLOBAL_ROUTE_META = {
+      distanceKm: Number(dist.toFixed(2)),
+      durationMin: Number.isFinite(dur) && dur > 0 ? dur : Math.max(4, Math.round(dist * 2.8)),
+      summary: meta.summary || GLOBAL_ROUTE_META?.summary || 'Fastest Route',
+      provider: meta.provider || 'route',
+    };
+  }
+}
+
+export function getCurrentRouteMetrics() {
+  if (GLOBAL_ACTIVE_RIDE?.distanceKm && GLOBAL_ACTIVE_RIDE?.durationMin) {
+    return {
+      distanceKm: Number(GLOBAL_ACTIVE_RIDE.distanceKm),
+      durationMin: Number(GLOBAL_ACTIVE_RIDE.durationMin),
+      summary: GLOBAL_ACTIVE_RIDE.route?.summary || GLOBAL_ROUTE_META?.summary || 'Confirmed Route',
+    };
+  }
+  if (GLOBAL_ROUTE_META?.distanceKm && GLOBAL_ROUTE_META?.durationMin) {
+    return GLOBAL_ROUTE_META;
+  }
+  const dest = GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480];
+  return computeRoadEstimate(GLOBAL_PICKUP_COORDS, dest);
+}
+
+export function applyAutoGpsFix(lat, lng, fullAddress = '', force = false, extraMeta = {}) {
+  const isFallbackFix = Boolean(extraMeta?.isFallback);
+  if (extraMeta && typeof extraMeta === 'object') {
+    GLOBAL_GPS_META = {
+      isFallback: isFallbackFix,
+      permission: extraMeta.permission || (isFallbackFix ? 'denied' : 'granted'),
+      reason: extraMeta.reason || '',
+      accuracy: extraMeta.accuracy ?? null,
+    };
+  }
+  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+    const coords = [Number(lat), Number(lng)];
+    if (!isFallbackFix) {
+      GLOBAL_USER_GPS_COORDS = coords;
+    }
+    if (force) GLOBAL_MANUAL_PICKUP_LOCKED = false;
+    if (!GLOBAL_MANUAL_PICKUP_LOCKED || force) {
+      GLOBAL_PICKUP_COORDS = coords;
+      if (fullAddress) {
+        GLOBAL_PICKUP_LOCATION = String(fullAddress).split(',').slice(0, 2).join(',').trim();
+      } else if (isFallbackFix && !GLOBAL_PICKUP_LOCATION) {
+        GLOBAL_PICKUP_LOCATION = 'Approximate Zone (Enable GPS)';
+      } else if (!GLOBAL_PICKUP_LOCATION) {
+        GLOBAL_PICKUP_LOCATION = `${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}`;
+      }
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fg:gps-updated', {
+      detail: {
+        coords: GLOBAL_PICKUP_COORDS,
+        userCoords: GLOBAL_USER_GPS_COORDS,
+        address: GLOBAL_PICKUP_LOCATION,
+        gpsMeta: GLOBAL_GPS_META,
+      },
+    }));
+  }
+}
 
 export function setGlobalActiveDriver(driver) {
   if (!driver) return;
@@ -240,11 +290,12 @@ export function UserAvatar({ user, size = 48, border = 'none', style = {}, class
 
 // Shared Bottom Nav for Mobile (White Background + Indigo Pill Indicator)
 export function MobileBottomNav({ activeTab, onTabChange, onNavigate }) {
+  const [settings] = useAppSettings();
   const tabs = [
-    { id: 'home', label: 'Home', icon: Home, screen: 's07_home' },
-    { id: 'rides', label: 'Rides', icon: Car, screen: 's23_ride_history' },
-    { id: 'wallet', label: 'Wallet', icon: WalletIcon, screen: 's28_wallet' },
-    { id: 'profile', label: 'Profile', icon: User, screen: 's29_profile' },
+    { id: 'home', label: tr('Home', settings.language), icon: Home, screen: 's07_home' },
+    { id: 'rides', label: tr('Rides', settings.language), icon: Car, screen: 's23_ride_history' },
+    { id: 'wallet', label: tr('Wallet', settings.language), icon: WalletIcon, screen: 's28_wallet' },
+    { id: 'profile', label: tr('Profile', settings.language), icon: User, screen: 's29_profile' },
   ];
 
   const handleTabClick = (tab) => {
@@ -2659,11 +2710,13 @@ export function VoiceSearchModal({ isOpen, onClose, onSelectDestination }) {
 
 // Screen 07 — Customer Home (Core Hub)
 export function Screen07Home({ onNavigate }) {
+  const [settings] = useAppSettings();
   const [searchValue, setSearchValue] = useState('');
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
   const [gpsState, setGpsState] = useState(() => ({
     address: GLOBAL_PICKUP_LOCATION,
     coords: GLOBAL_PICKUP_COORDS,
+    meta: GLOBAL_GPS_META,
   }));
 
   useEffect(() => {
@@ -2671,17 +2724,25 @@ export function Screen07Home({ onNavigate }) {
       setGpsState({
         address: GLOBAL_PICKUP_LOCATION,
         coords: [...GLOBAL_PICKUP_COORDS],
+        meta: { ...GLOBAL_GPS_META },
       });
     };
     window.addEventListener('fg:gps-updated', syncFromGlobals);
     if (!GLOBAL_USER_GPS_COORDS) {
-      DeviceLocation.requestPermission().then(() =>
-        DeviceLocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 8000 })
-      ).then(async (pos) => {
-        if (pos && !pos.isFallback) {
-          const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude).catch(() => '');
-          applyAutoGpsFix(pos.latitude, pos.longitude, addr);
-        }
+      DeviceLocation.requestPermission().then((granted) => {
+        const highAcc = getAppSettings().highAccuracyGps !== false;
+        return DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 8000 }).then(async (pos) => {
+          if (pos && !pos.isFallback) {
+            const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude).catch(() => '');
+            applyAutoGpsFix(pos.latitude, pos.longitude, addr, false, { isFallback: false, permission: 'granted', accuracy: pos.accuracy });
+          } else {
+            applyAutoGpsFix(pos?.latitude || 10.3673, pos?.longitude || 77.9803, '', false, {
+              isFallback: true,
+              permission: granted ? 'unavailable' : 'denied',
+              reason: granted ? 'GPS signal unavailable — using approximate zone' : 'Location permission denied — set pickup manually',
+            });
+          }
+        });
       }).catch(() => {});
     }
     return () => window.removeEventListener('fg:gps-updated', syncFromGlobals);
@@ -2689,6 +2750,7 @@ export function Screen07Home({ onNavigate }) {
 
   const homePickupCoords = gpsState.coords || GLOBAL_PICKUP_COORDS;
   const homePickupName = gpsState.address || GLOBAL_PICKUP_LOCATION;
+  const isApproxLocation = Boolean(gpsState.meta?.isFallback) && !GLOBAL_MANUAL_PICKUP_LOCKED;
 
   return (
     <div
@@ -2772,11 +2834,13 @@ export function Screen07Home({ onNavigate }) {
 
         {/* Right: Notifications & Settings buttons */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {/* Notifications & Settings buttons */}
           <button
             onClick={() => onNavigate('s33_notifications')}
+            aria-label="Open notifications"
             style={{
-              width: '36px',
-              height: '36px',
+              width: '40px',
+              height: '40px',
               borderRadius: '50%',
               backgroundColor: '#FFFFFF',
               border: '1px solid #E2E8F0',
@@ -2806,9 +2870,10 @@ export function Screen07Home({ onNavigate }) {
 
           <button
             onClick={() => onNavigate('s35_settings')}
+            aria-label="Open settings"
             style={{
-              width: '36px',
-              height: '36px',
+              width: '40px',
+              height: '40px',
               borderRadius: '50%',
               backgroundColor: '#FFFFFF',
               border: '1px solid #E2E8F0',
@@ -2824,6 +2889,30 @@ export function Screen07Home({ onNavigate }) {
           </button>
         </div>
       </div>
+
+      {isApproxLocation && (
+        <div
+          onClick={() => onNavigate('s08_pickup')}
+          style={{
+            margin: '0 14px 8px',
+            padding: '8px 12px',
+            borderRadius: '12px',
+            backgroundColor: '#FEF3C7',
+            border: '1px solid #F59E0B',
+            color: '#92400E',
+            fontSize: '11.5px',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            cursor: 'pointer',
+          }}
+        >
+          <span>{gpsState.meta?.reason || 'Approximate location active. Tap to set manual pickup or enable GPS.'}</span>
+          <span style={{ color: '#5427A8', fontWeight: 800, whiteSpace: 'nowrap' }}>Set →</span>
+        </div>
+      )}
 
       {/* ----------------- 2. GREETING & CITY BANNER CARD ----------------- */}
       <div
@@ -2961,12 +3050,13 @@ export function Screen07Home({ onNavigate }) {
       >
         {/* Real Interactive Map Canvas (Google Maps / OpenStreetMap / Vector Mode) */}
         <MapCanvas
-          pickup={{ name: homePickupName || 'Current GPS Location', lat: homePickupCoords[0], lng: homePickupCoords[1], x: 38, y: 70 }}
+          pickup={{ name: homePickupName || (isApproxLocation ? 'Approximate Zone' : 'Current GPS Location'), lat: homePickupCoords[0], lng: homePickupCoords[1], x: 38, y: 70 }}
           destination={{ name: GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand', lat: GLOBAL_DESTINATION_COORDS ? GLOBAL_DESTINATION_COORDS[0] : 10.3686, lng: GLOBAL_DESTINATION_COORDS ? GLOBAL_DESTINATION_COORDS[1] : 77.9745, x: 72, y: 32 }}
           tripState="idle"
           showRoute={true}
           interactive={true}
           compact={true}
+          onRouteMeta={(meta) => setRouteEstimateMeta(meta)}
           height="100%"
           onMapClick={() => onNavigate('s09_destination_search')}
         />
@@ -3086,10 +3176,10 @@ export function Screen07Home({ onNavigate }) {
           </div>
           <div>
             <h2 style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', margin: 0, lineHeight: 1.2 }}>
-              Where do you want to go?
+              {tr('Where do you want to go?', settings.language)}
             </h2>
             <p style={{ fontSize: '11px', color: '#64748B', margin: '2px 0 0', fontWeight: 500 }}>
-              Choose your ride and get there comfortably
+              {tr('Choose your ride and get there comfortably', settings.language)}
             </p>
           </div>
         </div>
@@ -3112,7 +3202,7 @@ export function Screen07Home({ onNavigate }) {
         >
           <Search size={17} color="#64748B" />
           <span style={{ flex: 1, fontSize: '13px', color: '#64748B', fontWeight: 500 }}>
-            Search destination...
+            {tr('Search destination...', settings.language)}
           </span>
           <button
             type="button"
@@ -3157,7 +3247,13 @@ export function Screen07Home({ onNavigate }) {
         >
           {/* Work */}
           <div
-            onClick={() => onNavigate('s10_choose_ride')}
+            onClick={() => {
+              GLOBAL_DESTINATION_LOCATION = 'Collectorate Complex (Work)';
+              GLOBAL_DESTINATION_COORDS = [10.3812, 77.9480];
+              GLOBAL_BARGAIN_FARE = null;
+              GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
+              onNavigate('s10_choose_ride');
+            }}
             style={{
               flex: '0 0 auto',
               backgroundColor: '#F8FAFC',
@@ -3357,14 +3453,38 @@ export function Screen08Pickup({ onNavigate }) {
   const [pickup, setPickup] = useState(GLOBAL_PICKUP_LOCATION || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState('map'); // 'map' | 'list'
+  const [gpsStatusMsg, setGpsStatusMsg] = useState(() =>
+    GLOBAL_GPS_META?.isFallback ? (GLOBAL_GPS_META.reason || 'Approximate location — enable GPS or choose manually') : ''
+  );
+  const [remoteSpots, setRemoteSpots] = useState([]);
 
   const popularPickupSpots = [
-    { id: 'spot-1', name: 'Dindigul Junction Railway Station', area: 'Station Road, Dindigul', tag: 'High Activity' },
-    { id: 'spot-2', name: 'Central Bus Stand', area: 'Bus Stand Road, Dindigul', tag: 'Express Pickup' },
-    { id: 'spot-3', name: 'Collectorate Circle', area: 'Trichy Road, Dindigul', tag: 'Fast Match' },
-    { id: 'spot-4', name: 'Round Road Pudhur', area: 'Clock Tower Junction, Dindigul', tag: 'Near You' },
-    { id: 'spot-5', name: 'Palani Road Bypass', area: 'NH 83, Dindigul', tag: 'Highway' },
+    { id: 'spot-1', name: 'Dindigul Junction Railway Station', area: 'Station Road, Dindigul', tag: 'High Activity', lat: 10.3644, lng: 77.9702 },
+    { id: 'spot-2', name: 'Central Bus Stand', area: 'Bus Stand Road, Dindigul', tag: 'Express Pickup', lat: 10.3686, lng: 77.9745 },
+    { id: 'spot-3', name: 'Collectorate Circle', area: 'Trichy Road, Dindigul', tag: 'Fast Match', lat: 10.3812, lng: 77.9480 },
+    { id: 'spot-4', name: 'Round Road Pudhur', area: 'Clock Tower Junction, Dindigul', tag: 'Near You', lat: 10.3592, lng: 77.9684 },
+    { id: 'spot-5', name: 'Palani Road Bypass', area: 'NH 83, Dindigul', tag: 'Highway', lat: 10.3775, lng: 77.9462 },
   ];
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 3) {
+      setRemoteSpots([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const pLat = GLOBAL_PICKUP_COORDS?.[0] || 10.3673;
+      const pLng = GLOBAL_PICKUP_COORDS?.[1] || 77.9803;
+      fetch(`${getServerBase()}/api/routes/search?q=${encodeURIComponent(q)}&lat=${pLat}&lng=${pLng}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!cancelled && Array.isArray(data?.places)) setRemoteSpots(data.places);
+        })
+        .catch(() => {});
+    }, 280);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [searchQuery]);
 
   const filteredSpots = searchQuery.trim()
     ? popularPickupSpots.filter(
@@ -3375,27 +3495,47 @@ export function Screen08Pickup({ onNavigate }) {
 
   const [isLocating, setIsLocating] = useState(false);
 
-  const handleSelectSpot = (spotName) => {
+  const handleSelectSpot = (spotOrName) => {
+    const spotObj = typeof spotOrName === 'object' ? spotOrName : popularPickupSpots.find((s) => s.name === spotOrName);
+    const spotName = typeof spotOrName === 'object' ? (spotOrName.name || spotOrName.address) : spotOrName;
     setPickup(spotName);
     GLOBAL_MANUAL_PICKUP_LOCKED = true;
     GLOBAL_PICKUP_LOCATION = spotName;
+    if (spotObj && Number.isFinite(spotObj.lat) && Number.isFinite(spotObj.lng)) {
+      GLOBAL_PICKUP_COORDS = [spotObj.lat, spotObj.lng];
+    }
+    GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
+    setGpsStatusMsg('');
     setViewMode('map');
   };
 
   const handleUseGPS = async () => {
     setIsLocating(true);
+    setGpsStatusMsg('');
     try {
-      await DeviceLocation.requestPermission();
-      const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: true });
-      const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
-      const name = addr ? addr.split(',').slice(0, 2).join(',') : `${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)} (Live GPS)`;
-      setPickup(name);
-      applyAutoGpsFix(pos.latitude, pos.longitude, addr || name, true);
+      const granted = await DeviceLocation.requestPermission();
+      const highAcc = getAppSettings().highAccuracyGps !== false;
+      const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 9000 });
+      if (pos.isFallback) {
+        const msg = granted
+          ? 'GPS signal unavailable — showing approximate Dindigul zone. Select your spot manually.'
+          : 'Location permission denied or disabled. Enable GPS in system settings or pick a spot manually.';
+        setGpsStatusMsg(msg);
+        applyAutoGpsFix(pos.latitude, pos.longitude, pickup || 'Approximate Zone (Dindigul)', false, {
+          isFallback: true,
+          permission: granted ? 'unavailable' : 'denied',
+          reason: msg,
+        });
+      } else {
+        const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
+        const name = addr ? addr.split(',').slice(0, 2).join(',') : `${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)} (Live GPS)`;
+        setPickup(name);
+        setGpsStatusMsg('');
+        applyAutoGpsFix(pos.latitude, pos.longitude, addr || name, true, { isFallback: false, permission: 'granted', accuracy: pos.accuracy });
+      }
     } catch (err) {
       console.warn('[Screen08Pickup] GPS detection error:', err);
-      const gpsName = 'Dindigul Junction (Live GPS)';
-      setPickup(gpsName);
-      GLOBAL_PICKUP_LOCATION = gpsName;
+      setGpsStatusMsg('Unable to read GPS right now. Please select or type your pickup location manually.');
     } finally {
       setIsLocating(false);
       setViewMode('map');
@@ -3403,7 +3543,9 @@ export function Screen08Pickup({ onNavigate }) {
   };
 
   const handleConfirmPickup = () => {
-    GLOBAL_PICKUP_LOCATION = pickup;
+    const clean = (pickup || '').trim() || 'Dindigul Junction';
+    GLOBAL_PICKUP_LOCATION = clean;
+    GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
     onNavigate('s09_destination_search');
   };
 
@@ -3534,10 +3676,59 @@ export function Screen08Pickup({ onNavigate }) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {searchQuery.trim().length >= 2 && (
+              <div
+                onClick={() => handleSelectSpot({ name: searchQuery.trim(), lat: GLOBAL_PICKUP_COORDS[0], lng: GLOBAL_PICKUP_COORDS[1] })}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  padding: '12px 14px',
+                  backgroundColor: '#FFFBEB',
+                  borderRadius: '14px',
+                  border: '1.5px solid #F5C400',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: '#F5C400', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#24153F' }}>
+                  <Check size={17} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#24153F' }}>Use “{searchQuery.trim()}”</div>
+                  <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Set typed manual pickup point</div>
+                </div>
+                <ChevronRight size={16} color="#5427A8" />
+              </div>
+            )}
+            {remoteSpots.map((place) => (
+              <div
+                key={`remote-${place.id}`}
+                onClick={() => handleSelectSpot(place)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  padding: '12px 14px',
+                  backgroundColor: '#F8F6FD',
+                  borderRadius: '14px',
+                  border: '1px solid #D8CDF3',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: '#FFFFFF', border: '1px solid #E5DFF0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5427A8' }}>
+                  <MapPin size={17} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#24153F' }}>{place.name}</div>
+                  <div style={{ fontSize: '11px', color: '#6B5B7D', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{place.address}</div>
+                </div>
+                <ChevronRight size={16} color="#8A7A9E" />
+              </div>
+            ))}
             {filteredSpots.map((spot) => (
               <div
                 key={spot.id}
-                onClick={() => handleSelectSpot(spot.name)}
+                onClick={() => handleSelectSpot(spot)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -3659,14 +3850,14 @@ export function Screen08Pickup({ onNavigate }) {
                 <MapPin size={22} />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: '11px', color: '#16A34A', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  Confirmed Pickup Point
+                <div style={{ fontSize: '11px', color: gpsStatusMsg || GLOBAL_GPS_META?.isFallback ? '#D97706' : '#16A34A', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {gpsStatusMsg || GLOBAL_GPS_META?.isFallback ? 'Approximate / Manual Pickup' : 'Confirmed GPS Pickup'}
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                  {pickup}
+                  {pickup || 'Select Pickup Location'}
                 </div>
-                <div style={{ fontSize: '11px', color: '#6B5B7D' }}>
-                  Dindigul • Accurate within 5 meters
+                <div style={{ fontSize: '11px', color: gpsStatusMsg ? '#B45309' : '#6B5B7D' }}>
+                  {gpsStatusMsg || (GLOBAL_MANUAL_PICKUP_LOCKED ? 'Manual pickup selected' : 'Live GPS lock active')}
                 </div>
               </div>
               <button
@@ -3682,7 +3873,7 @@ export function Screen08Pickup({ onNavigate }) {
               {popularPickupSpots.slice(0, 4).map((s) => (
                 <button
                   key={s.id}
-                  onClick={() => handleSelectSpot(s.name)}
+                  onClick={() => handleSelectSpot(s)}
                   style={{
                     flexShrink: 0,
                     padding: '6px 10px',
@@ -3865,6 +4056,8 @@ export function Screen09DestinationSearch({ onNavigate }) {
                   if (Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
                     GLOBAL_DESTINATION_COORDS = [place.lat, place.lng];
                   }
+                  GLOBAL_BARGAIN_FARE = null;
+                  GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
                   onNavigate('s10_choose_ride');
                 }}
                 style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '11px 0', borderBottom: '1px solid #F0EAF8', cursor: 'pointer' }}
@@ -3889,6 +4082,11 @@ export function Screen09DestinationSearch({ onNavigate }) {
             key={loc.id}
             onClick={() => {
               GLOBAL_DESTINATION_LOCATION = `${loc.name} (${loc.address.split(',')[0]})`;
+              if (Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) {
+                GLOBAL_DESTINATION_COORDS = [loc.lat, loc.lng];
+              }
+              GLOBAL_BARGAIN_FARE = null;
+              GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
               onNavigate('s10_choose_ride');
             }}
             style={{ display: 'flex', alignItems: 'center', gap: '14px', padding: '12px 0', borderBottom: '1px solid #F0EAF8', cursor: 'pointer' }}
@@ -3912,6 +4110,11 @@ export function Screen09DestinationSearch({ onNavigate }) {
             key={pop.id}
             onClick={() => {
               GLOBAL_DESTINATION_LOCATION = pop.title;
+              if (Number.isFinite(pop.lat) && Number.isFinite(pop.lng)) {
+                GLOBAL_DESTINATION_COORDS = [pop.lat, pop.lng];
+              }
+              GLOBAL_BARGAIN_FARE = null;
+              GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
               onNavigate('s10_choose_ride');
             }}
             style={{ display: 'flex', alignItems: 'center', gap: '14px', padding: '12px 0', borderBottom: '1px solid #F0EAF8', cursor: 'pointer' }}
@@ -3945,11 +4148,43 @@ export function Screen09DestinationSearch({ onNavigate }) {
 // Screen 10 — Choose a Ride
 export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVehicle }) {
   const currentSelected = selectedVehicle || 'sedan';
+  const [routeMetrics, setRouteMetrics] = useState(() => getCurrentRouteMetrics());
+
+  useEffect(() => {
+    let cancelled = false;
+    const oCoords = GLOBAL_PICKUP_COORDS || [10.3644, 77.9702];
+    const dCoords = GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480];
+    RideXAPI.getFareEstimates({ originCoords: oCoords, destCoords: dCoords })
+      .then((res) => {
+        if (cancelled || !res) return;
+        const meta = {
+          distanceKm: res.distanceKm,
+          durationMin: res.durationMin,
+          summary: res.route?.summary || 'Fastest Route',
+          provider: res.route?.provider || 'api',
+        };
+        setRouteEstimateMeta(meta);
+        setRouteMetrics(getCurrentRouteMetrics());
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <div style={{ height: '215px', position: 'relative', flexShrink: 0 }}>
-        <MapCanvas tripState="idle" showRoute={true} interactive={false} safeTop={true} />
+        <MapCanvas
+          tripState="idle"
+          showRoute={true}
+          interactive={false}
+          safeTop={true}
+          pickup={{ name: GLOBAL_PICKUP_LOCATION || 'Pickup', lat: GLOBAL_PICKUP_COORDS[0], lng: GLOBAL_PICKUP_COORDS[1] }}
+          destination={{ name: GLOBAL_DESTINATION_LOCATION || 'Destination', lat: (GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480])[0], lng: (GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480])[1] }}
+          onRouteMeta={(meta) => {
+            setRouteEstimateMeta(meta);
+            setRouteMetrics(getCurrentRouteMetrics());
+          }}
+        />
         <button
           onClick={() => onNavigate('s09_destination_search')}
           style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '16px', zIndex: 460, width: '38px', height: '38px', borderRadius: '11px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.35)' }}
@@ -4024,9 +4259,9 @@ export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVeh
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '6px' }}>
                   <div style={{ fontSize: '16px', fontWeight: 800, color: '#24153F' }}>
-                    ₹{Math.round(v.baseFare + 7.8 * v.perKm)}
+                    ₹{calculateVehicleFare(v, routeMetrics.distanceKm, routeMetrics.durationMin).total}
                   </div>
-                  <span style={{ fontSize: '10px', color: '#6B5B7D', whiteSpace: 'nowrap' }}>Est. total</span>
+                  <span style={{ fontSize: '10px', color: '#6B5B7D', whiteSpace: 'nowrap' }}>{routeMetrics.distanceKm} km · {routeMetrics.durationMin}m</span>
                 </div>
               </div>
             );
@@ -4049,12 +4284,20 @@ export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVeh
 // Screen 11 — Route Preview with Interactive Sliding Bargaining System
 export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) {
   const vehicle = VEHICLE_CATEGORIES.find(v => v.id === selectedVehicle) || VEHICLE_CATEGORIES[1];
-  const calculatedFare = Math.round(vehicle.baseFare + 7.8 * vehicle.perKm);
-  const recommendedFare = calculatedFare || 198;
-  const minFare = Math.round(recommendedFare * 0.65);
+  const [routeMetrics, setRouteMetrics] = useState(() => getCurrentRouteMetrics());
+  const fareCalc = calculateVehicleFare(vehicle, routeMetrics.distanceKm, routeMetrics.durationMin);
+  const recommendedFare = fareCalc.total;
+  const minFare = Math.max(vehicle.baseFare, Math.round(recommendedFare * 0.65));
   const maxFare = Math.round(recommendedFare * 1.7);
-  const [fare, setFare] = useState(GLOBAL_BARGAIN_FARE || recommendedFare);
+  const [fare, setFare] = useState(() => GLOBAL_BARGAIN_FARE || recommendedFare);
   const [mode, setMode] = useState('bargain'); // 'bargain' | 'fixed'
+
+  useEffect(() => {
+    if (mode === 'fixed' || !GLOBAL_BARGAIN_FARE) {
+      setFare(recommendedFare);
+      GLOBAL_BARGAIN_FARE = recommendedFare;
+    }
+  }, [recommendedFare, mode]);
 
   const handleFareChange = (newFare) => {
     const clamped = Math.max(minFare, Math.min(maxFare, Math.round(newFare)));
@@ -4124,7 +4367,17 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
 
       {/* Map Viewport */}
       <div style={{ flex: 1, minHeight: '220px' }}>
-        <MapCanvas tripState="idle" showRoute={true} safeTop={true} />
+        <MapCanvas
+          tripState="idle"
+          showRoute={true}
+          safeTop={true}
+          pickup={{ name: GLOBAL_PICKUP_LOCATION || 'Pickup', lat: GLOBAL_PICKUP_COORDS[0], lng: GLOBAL_PICKUP_COORDS[1] }}
+          destination={{ name: GLOBAL_DESTINATION_LOCATION || 'Destination', lat: (GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480])[0], lng: (GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480])[1] }}
+          onRouteMeta={(meta) => {
+            setRouteEstimateMeta(meta);
+            setRouteMetrics(getCurrentRouteMetrics());
+          }}
+        />
       </div>
 
       {/* Sliding Bargaining Bottom Sheet (White 30% Canvas) */}
@@ -4145,8 +4398,8 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
         {/* Route Quick Summary & Mode Switch */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
           <div>
-            <div style={{ fontSize: '17px', fontWeight: 900, color: '#24153F' }}>7.8 km • 22 min</div>
-            <div style={{ fontSize: '11px', color: '#16A34A', fontWeight: 700 }}>Fastest route via Palani Rd</div>
+            <div style={{ fontSize: '17px', fontWeight: 900, color: '#24153F' }}>{routeMetrics.distanceKm} km • {routeMetrics.durationMin} min</div>
+            <div style={{ fontSize: '11px', color: '#16A34A', fontWeight: 700 }}>{routeMetrics.summary || 'Fastest route'}</div>
           </div>
 
           {/* Mode Pill Toggle */}
@@ -4403,7 +4656,8 @@ export const Screen11ChooseRide = Screen10ChooseRide;
 // Screen 12 — Booking Confirmation
 export function Screen12BookingConfirm({ onNavigate, selectedVehicle = 'sedan' }) {
   const vehicle = VEHICLE_CATEGORIES.find(v => v.id === selectedVehicle) || VEHICLE_CATEGORIES[1];
-  const fare = GLOBAL_BARGAIN_FARE || Math.round(vehicle.baseFare + 7.8 * vehicle.perKm);
+  const routeMetrics = getCurrentRouteMetrics();
+  const fare = calculateVehicleFare(vehicle, routeMetrics.distanceKm, routeMetrics.durationMin, GLOBAL_BARGAIN_FARE).total;
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
@@ -4503,16 +4757,63 @@ export function Screen12BookingConfirm({ onNavigate, selectedVehicle = 'sedan' }
 // Screen 13 — Itemized Fare Breakdown & Estimate
 export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) {
   const vehicle = VEHICLE_CATEGORIES.find(v => v.id === selectedVehicle) || VEHICLE_CATEGORIES[1];
-  const distanceKm = 7.8;
-  const timeMin = 22;
-  const base = vehicle.baseFare;
-  const distFare = Math.round(distanceKm * vehicle.perKm);
-  const timeFare = Math.round(timeMin * vehicle.perMin);
-  const taxes = 18;
-  const discount = 20;
-  const calculatedTotal = base + distFare + timeFare + taxes - discount;
-  const total = GLOBAL_BARGAIN_FARE || calculatedTotal;
+  const routeMetrics = getCurrentRouteMetrics();
+  const breakdown = calculateVehicleFare(vehicle, routeMetrics.distanceKm, routeMetrics.durationMin, GLOBAL_BARGAIN_FARE);
+  const distanceKm = breakdown.distanceKm;
+  const timeMin = breakdown.durationMin;
+  const base = breakdown.baseFare;
+  const distFare = breakdown.distanceFare;
+  const timeFare = breakdown.timeFare;
+  const platformFee = breakdown.platformFee;
+  const taxes = breakdown.taxes;
+  const discount = breakdown.discount;
+  const negotiatedAdjustment = breakdown.negotiatedAdjustment;
+  const total = breakdown.total;
   const payment = WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT) || WALLET_DATA.paymentMethods[0];
+  const [isBooking, setIsBooking] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+  const bookingLockRef = useRef(false);
+  const idempotencyKeyRef = useRef(`bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+
+  const handleConfirmBooking = async () => {
+    if (bookingLockRef.current || isBooking) return;
+    bookingLockRef.current = true;
+    setIsBooking(true);
+    setBookingError('');
+    sounds.playTick();
+    try {
+      const destCoords = GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480];
+      const pickupCoords = GLOBAL_PICKUP_COORDS || [10.3644, 77.9702];
+      const res = await RideXAPI.bookRide({
+        category: selectedVehicle,
+        pickup: GLOBAL_PICKUP_LOCATION || 'Current Location',
+        destination: GLOBAL_DESTINATION_LOCATION || 'Destination Point',
+        pickupCoords: { lat: pickupCoords[0], lng: pickupCoords[1] },
+        destinationCoords: { lat: destCoords[0], lng: destCoords[1] },
+        distanceKm,
+        durationMin: timeMin,
+        fare: total,
+        paymentMethod: payment.title,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+      if (!res || !res.ride || !res.ride.id) {
+        throw new Error(res?.error || 'Booking confirmation was not received from dispatch.');
+      }
+      GLOBAL_ACTIVE_RIDE = res.ride;
+      GLOBAL_BARGAIN_FARE = res.ride.fare || total;
+      try {
+        sessionStorage.setItem('fg_active_ride', JSON.stringify(res.ride));
+      } catch (e) {}
+      socketService.subscribeToRide(res.ride.id);
+      idempotencyKeyRef.current = `bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      onNavigate('s14_finding_driver');
+    } catch (err) {
+      setBookingError(err?.message || 'Unable to confirm booking right now. Please check your connection and retry.');
+    } finally {
+      bookingLockRef.current = false;
+      setIsBooking(false);
+    }
+  };
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
@@ -4544,13 +4845,23 @@ export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) 
               <span style={{ color: '#24153F', fontWeight: 600 }}>₹{timeFare}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Taxes & Municipal Access Fees</span>
+              <span>Platform Fee</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>₹{platformFee}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Taxes & Municipal Access Fees (5%)</span>
               <span style={{ color: '#24153F', fontWeight: 600 }}>₹{taxes}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#16A34A', fontWeight: 700 }}>
               <span>FG DRIVO Promo Discount (FGDRIVOFIRST)</span>
               <span>-₹{discount}</span>
             </div>
+            {negotiatedAdjustment !== 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#5427A8', fontWeight: 700 }}>
+                <span>Fare Negotiation Adjustment</span>
+                <span>{negotiatedAdjustment > 0 ? `+₹${negotiatedAdjustment}` : `-₹${Math.abs(negotiatedAdjustment)}`}</span>
+              </div>
+            )}
 
             <div style={{ height: '1px', backgroundColor: '#E5DFF0', margin: '6px 0' }} />
 
@@ -4625,49 +4936,33 @@ export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) 
       </div>
 
       <div style={{ padding: '16px 20px', borderTop: '1.5px solid #E5DFF0' }}>
+        {bookingError && (
+          <div role="alert" style={{ marginBottom: '10px', padding: '10px 12px', borderRadius: '12px', backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', color: '#B91C1C', fontSize: '12.5px', fontWeight: 700 }}>
+            {bookingError}
+          </div>
+        )}
         <button
-          onClick={() => {
-            sounds.playTick();
-            RideXAPI.bookRide({
-              category: selectedVehicle,
-              pickup: GLOBAL_PICKUP_LOCATION || 'Current Location',
-              destination: GLOBAL_DESTINATION_LOCATION || 'Destination Point',
-              fare: total,
-              paymentMethod: payment.title,
-            })
-              .then((res) => {
-                if (res && res.ride) {
-                  GLOBAL_ACTIVE_RIDE = res.ride;
-                  try {
-                    sessionStorage.setItem('fg_active_ride', JSON.stringify(res.ride));
-                  } catch (e) {}
-                  socketService.subscribeToRide(res.ride.id);
-                  onNavigate('s14_finding_driver');
-                }
-              })
-              .catch((err) => {
-                console.warn('Offline fallback booking:', err);
-                onNavigate('s14_finding_driver');
-              });
-          }}
+          type="button"
+          disabled={isBooking}
+          onClick={handleConfirmBooking}
           style={{
             width: '100%',
             height: '52px',
-            backgroundColor: '#F5C400',
+            backgroundColor: isBooking ? '#E2E8F0' : '#F5C400',
             color: '#24153F',
             fontWeight: 800,
             fontSize: '15px',
             borderRadius: '14px',
-            boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)',
+            boxShadow: isBooking ? 'none' : '0 4px 16px rgba(245, 196, 0, 0.4)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             gap: '8px',
-            cursor: 'pointer',
+            cursor: isBooking ? 'wait' : 'pointer',
           }}
         >
-          <span>Book Ride • ₹{total}</span>
-          <ChevronRight size={18} strokeWidth={3} />
+          <span>{isBooking ? 'Confirming Booking with Dispatch...' : `Book Ride • ₹${total}`}</span>
+          {!isBooking && <ChevronRight size={18} strokeWidth={3} />}
         </button>
       </div>
     </div>
@@ -4680,10 +4975,14 @@ export const Screen13BookingConfirm = Screen12BookingConfirm;
 
 // Screen 14 — Finding Driver (Real-time Live Sockets, No Fake Timers, Unreachable State)
 export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
+  const vehicle = VEHICLE_CATEGORIES.find(v => v.id === selectedVehicle) || VEHICLE_CATEGORIES[1];
+  const routeMetrics = getCurrentRouteMetrics();
   const [bids, setBids] = useState([]);
   const [isUnreachable, setIsUnreachable] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
-  const offeredFare = GLOBAL_BARGAIN_FARE || 198;
+  const [retrySubmitting, setRetrySubmitting] = useState(false);
+  const [retryError, setRetryError] = useState('');
+  const offeredFare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(vehicle, routeMetrics.distanceKm, routeMetrics.durationMin).total;
 
   useEffect(() => {
     let searchTimer = null;
@@ -4837,25 +5136,41 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
     };
   }, [onNavigate, offeredFare, isRetrying, selectedVehicle]);
 
-  const handleRetrySearch = () => {
+  const handleRetrySearch = async () => {
+    if (retrySubmitting) return;
+    setRetrySubmitting(true);
+    setRetryError('');
     setIsUnreachable(false);
     setBids([]);
-    setIsRetrying((prev) => !prev);
     sounds.playTick();
-    RideXAPI.bookRide({
-      category: selectedVehicle || 'sedan',
-      pickup: GLOBAL_PICKUP_LOCATION || 'Current Location',
-      destination: GLOBAL_DESTINATION_LOCATION || 'Destination Point',
-      fare: offeredFare,
-      paymentMethod: 'Cash',
-    })
-      .then((res) => {
-        if (res && res.ride) {
-          GLOBAL_ACTIVE_RIDE = res.ride;
-          socketService.subscribeToRide(res.ride.id);
-        }
-      })
-      .catch((err) => console.warn('Retry booking error:', err));
+    try {
+      const pickupCoords = GLOBAL_PICKUP_COORDS || [10.3644, 77.9702];
+      const destCoords = GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480];
+      const payment = WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT) || WALLET_DATA.paymentMethods[0];
+      const res = await RideXAPI.bookRide({
+        category: selectedVehicle || 'sedan',
+        pickup: GLOBAL_PICKUP_LOCATION || 'Current Location',
+        destination: GLOBAL_DESTINATION_LOCATION || 'Destination Point',
+        pickupCoords: { lat: pickupCoords[0], lng: pickupCoords[1] },
+        destinationCoords: { lat: destCoords[0], lng: destCoords[1] },
+        distanceKm: routeMetrics.distanceKm,
+        durationMin: routeMetrics.durationMin,
+        fare: offeredFare,
+        paymentMethod: payment.title,
+      });
+      if (!res || !res.ride) {
+        throw new Error(res?.error || 'Unable to reach dispatch service.');
+      }
+      GLOBAL_ACTIVE_RIDE = res.ride;
+      try { sessionStorage.setItem('fg_active_ride', JSON.stringify(res.ride)); } catch (e) {}
+      socketService.subscribeToRide(res.ride.id);
+      setIsRetrying((prev) => !prev);
+    } catch (err) {
+      setIsUnreachable(true);
+      setRetryError(err?.message || 'Unable to retry dispatch right now.');
+    } finally {
+      setRetrySubmitting(false);
+    }
   };
 
   return (
@@ -5153,7 +5468,26 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
 export function Screen15DriverAssigned({ onNavigate }) {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isCallOpen, setIsCallOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState(null);
+  const [isSharing, setIsSharing] = useState(false);
   const activeDriver = getActiveDriver();
+  const routeMetrics = getCurrentRouteMetrics();
+  const agreedFare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin).total;
+
+  const handleShareTrip = async () => {
+    if (isSharing) return;
+    setIsSharing(true);
+    setShareFeedback(null);
+    const result = await shareLiveTripLink({
+      rideId: GLOBAL_ACTIVE_RIDE?.id || '',
+      pickup: GLOBAL_PICKUP_LOCATION || GLOBAL_ACTIVE_RIDE?.pickup,
+      destination: GLOBAL_DESTINATION_LOCATION || GLOBAL_ACTIVE_RIDE?.destination,
+      driverName: activeDriver?.name,
+      licensePlate: activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber,
+    });
+    setShareFeedback(result);
+    setIsSharing(false);
+  };
 
   useEffect(() => {
     const handleStatus = (st) => {
@@ -5228,35 +5562,56 @@ export function Screen15DriverAssigned({ onNavigate }) {
             <div style={{ fontSize: '12px', color: '#24153F', fontWeight: 600 }}>Pay via UPI or Cash</div>
           </div>
           <div style={{ fontSize: '18px', fontWeight: 900, color: '#5427A8' }}>
-            ₹{GLOBAL_BARGAIN_FARE || 198}
+            ₹{agreedFare}
           </div>
         </div>
 
         {/* Quick Action Buttons */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '8px', marginBottom: '14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '8px', marginBottom: '12px' }}>
           <button
+            type="button"
+            aria-label="Call Driver"
             onClick={() => setIsCallOpen(true)}
-            style={{ height: '42px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700 }}
+            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
           >
             <Phone size={14} color="#5427A8" /> Call
           </button>
           <button
+            type="button"
+            aria-label="Chat with Driver"
             onClick={() => setIsChatOpen(true)}
-            style={{ height: '42px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, position: 'relative' }}
+            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, position: 'relative', cursor: 'pointer' }}
           >
             <MessageSquare size={14} color="#5427A8" /> Chat
             <span style={{ position: 'absolute', top: '7px', right: '7px', width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#16A34A' }} />
           </button>
-          <button style={{ height: '42px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700 }}>
-            <Share2 size={14} color="#5427A8" /> Share
+          <button
+            type="button"
+            aria-label="Share Live Trip"
+            disabled={isSharing}
+            onClick={handleShareTrip}
+            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: isSharing ? 'wait' : 'pointer' }}
+          >
+            <Share2 size={14} color="#5427A8" /> {isSharing ? '...' : 'Share'}
           </button>
           <button
+            type="button"
+            aria-label="Safety Center"
             onClick={() => onNavigate('s31_safety')}
-            style={{ height: '42px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700 }}
+            style={{ minHeight: '44px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700, cursor: 'pointer' }}
           >
             <ShieldAlert size={14} /> Safety
           </button>
         </div>
+
+        {shareFeedback && (
+          <div style={{ marginBottom: '12px', padding: '9px 12px', borderRadius: '10px', fontSize: '12px', fontWeight: 700, backgroundColor: shareFeedback.ok ? '#ECFDF5' : '#FEF2F2', border: `1px solid ${shareFeedback.ok ? '#86EFAC' : '#FCA5A5'}`, color: shareFeedback.ok ? '#166534' : '#B91C1C' }}>
+            <div>{shareFeedback.ok ? shareFeedback.message : shareFeedback.error}</div>
+            {shareFeedback.url && (
+              <div style={{ marginTop: '4px', fontSize: '11px', wordBreak: 'break-all', color: '#5427A8' }}>{shareFeedback.url}</div>
+            )}
+          </div>
+        )}
 
         <button
           onClick={() => onNavigate('s16_driver_arriving')}
@@ -5698,9 +6053,13 @@ export function Screen18TripStarted({ onNavigate }) {
 
 // Screen 19 — Trip In Progress (Midway) with Animated GPS, Speedometer & Chat/Call
 export function Screen19TripInProgress({ onNavigate }) {
-  const [tripSeconds, setTripSeconds] = useState(720);
+  const routeMetrics = getCurrentRouteMetrics();
+  const initialSecs = Math.max(60, Math.round((routeMetrics.durationMin || 15) * 60));
+  const totalKm = Math.max(0.5, Number(routeMetrics.distanceKm) || 4.5);
+  const [tripSeconds, setTripSeconds] = useState(initialSecs);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isCallOpen, setIsCallOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState(null);
   const activeDriver = getActiveDriver();
 
   useEffect(() => {
@@ -5734,11 +6093,8 @@ export function Screen19TripInProgress({ onNavigate }) {
   const minutes = Math.floor(tripSeconds / 60);
   const seconds = tripSeconds % 60;
   const formattedSecs = seconds < 10 ? `0${seconds}` : seconds;
-  // Normalized progress from 0.15 to 0.95
-  const tripProgress = Math.min(0.96, Math.max(0.12, 1 - (tripSeconds / 720)));
-  // Distance remaining down from 3.8 km
-  const distKm = Math.max(0.2, (3.8 * (tripSeconds / 720))).toFixed(1);
-  // Live Speedometer variation ~42 to 46 km/h
+  const tripProgress = Math.min(0.96, Math.max(0.12, 1 - (tripSeconds / initialSecs)));
+  const distKm = Math.max(0.2, (totalKm * (tripSeconds / initialSecs))).toFixed(1);
   const liveSpeed = 42 + Math.floor((tripSeconds % 5) * 1.2);
 
   return (
@@ -5795,67 +6151,52 @@ export function Screen19TripInProgress({ onNavigate }) {
         </div>
 
         {/* Quick Driver Contact & Safety Buttons */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginBottom: '14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '6px', marginBottom: '12px' }}>
           <button
+            type="button"
             onClick={() => setIsChatOpen(true)}
-            style={{
-              height: '42px',
-              backgroundColor: '#5427A8',
-              border: 'none',
-              borderRadius: '10px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              fontSize: '12px',
-              color: '#FFFFFF',
-              fontWeight: 800,
-              cursor: 'pointer',
-              position: 'relative'
-            }}
+            style={{ minHeight: '44px', backgroundColor: '#5427A8', border: 'none', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer', position: 'relative' }}
           >
             <MessageSquare size={14} color="#FFFFFF" /> Chat
-            <span style={{ position: 'absolute', top: '7px', right: '8px', width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#F5C400' }} />
+            <span style={{ position: 'absolute', top: '7px', right: '6px', width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#F5C400' }} />
           </button>
           <button
+            type="button"
             onClick={() => setIsCallOpen(true)}
-            style={{
-              height: '42px',
-              backgroundColor: '#F6F1FF',
-              border: '1.5px solid #5427A8',
-              borderRadius: '10px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              fontSize: '12px',
-              color: '#5427A8',
-              fontWeight: 800,
-              cursor: 'pointer'
-            }}
+            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1.5px solid #5427A8', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#5427A8', fontWeight: 800, cursor: 'pointer' }}
           >
             <Phone size={14} color="#5427A8" /> Call
           </button>
           <button
-            onClick={() => onNavigate('s31_safety')}
-            style={{
-              height: '42px',
-              backgroundColor: '#FFF0F0',
-              borderRadius: '10px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '5px',
-              fontSize: '12px',
-              color: '#EF4444',
-              border: '1px solid #FFD0D0',
-              fontWeight: 700,
-              cursor: 'pointer'
+            type="button"
+            onClick={async () => {
+              const res = await shareLiveTripLink({
+                rideId: GLOBAL_ACTIVE_RIDE?.id || '',
+                pickup: GLOBAL_PICKUP_LOCATION || GLOBAL_ACTIVE_RIDE?.pickup,
+                destination: GLOBAL_DESTINATION_LOCATION || GLOBAL_ACTIVE_RIDE?.destination,
+                driverName: activeDriver?.name,
+                licensePlate: activeDriver?.vehicle?.licensePlate,
+              });
+              setShareFeedback(res);
             }}
+            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #D8CDF3', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#5427A8', fontWeight: 800, cursor: 'pointer' }}
+          >
+            <Share2 size={14} color="#5427A8" /> Share
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('s31_safety')}
+            style={{ minHeight: '44px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700, cursor: 'pointer' }}
           >
             <ShieldAlert size={14} /> Safety
           </button>
         </div>
+
+        {shareFeedback && (
+          <div style={{ marginBottom: '10px', padding: '8px 10px', borderRadius: '10px', fontSize: '11.5px', fontWeight: 700, backgroundColor: shareFeedback.ok ? '#ECFDF5' : '#FEF2F2', border: `1px solid ${shareFeedback.ok ? '#86EFAC' : '#FCA5A5'}`, color: shareFeedback.ok ? '#166534' : '#B91C1C' }}>
+            {shareFeedback.ok ? `${shareFeedback.message} ${shareFeedback.url || ''}` : shareFeedback.error}
+          </div>
+        )}
 
         <button
           onClick={() => onNavigate('s20_trip_completed')}
@@ -5891,7 +6232,8 @@ export function Screen19TripInProgress({ onNavigate }) {
 // Screen 20 — Trip Completed
 export function Screen20TripCompleted({ onNavigate }) {
   const activeDriver = getActiveDriver() || {};
-  const fare = GLOBAL_BARGAIN_FARE || 284;
+  const routeMetrics = getCurrentRouteMetrics();
+  const fare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin).total;
   const payment = (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT)) ||
                   (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods[0]) ||
                   { id: 'pm-upi', type: 'UPI', title: 'Google Pay UPI', detail: 'Fast & Secure UPI' };
@@ -5901,8 +6243,8 @@ export function Screen20TripCompleted({ onNavigate }) {
   }, []);
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', backgroundColor: '#FFFFFF', padding: '28px 20px' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '16px' }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', backgroundColor: '#FFFFFF', padding: 'max(28px, calc(env(safe-area-inset-top, 0px) + 14px)) 20px 24px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '12px' }}>
         {/* Animated Checkmark Badge */}
         <div style={{ width: '80px', height: '80px', borderRadius: '50%', backgroundColor: '#EAFDF0', border: '2.5px solid #16A34A', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '20px', boxShadow: '0 0 24px rgba(22, 163, 74, 0.25)' }}>
           <Check size={42} color="#16A34A" strokeWidth={3} />
@@ -5911,7 +6253,7 @@ export function Screen20TripCompleted({ onNavigate }) {
         <h1 style={{ fontSize: '24px', fontWeight: 900, color: '#24153F', marginBottom: '6px' }}>
           You Have Arrived!
         </h1>
-        <p style={{ fontSize: '13px', color: '#6B5B7D', marginBottom: '24px' }}>
+        <p style={{ fontSize: '13px', color: '#6B5B7D', marginBottom: '24px', textAlign: 'center' }}>
           Hope you enjoyed your ride with {activeDriver.name}.
         </p>
 
@@ -5924,11 +6266,11 @@ export function Screen20TripCompleted({ onNavigate }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', borderTop: '1px solid #E5DFF0', marginTop: '16px', paddingTop: '16px' }}>
             <div>
               <div style={{ fontSize: '11px', color: '#6B5B7D' }}>DISTANCE</div>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F' }}>7.8 km</div>
+              <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F' }}>{routeMetrics.distanceKm} km</div>
             </div>
             <div>
               <div style={{ fontSize: '11px', color: '#6B5B7D' }}>DURATION</div>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F' }}>22 mins</div>
+              <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F' }}>{routeMetrics.durationMin} mins</div>
             </div>
           </div>
         </div>
@@ -5950,18 +6292,147 @@ export function Screen20TripCompleted({ onNavigate }) {
 // Screen 21 — Confirm Payment
 export function Screen21ConfirmPayment({ onNavigate }) {
   const activeDriver = getActiveDriver() || {};
-  const fare = GLOBAL_BARGAIN_FARE || 284;
+  const routeMetrics = getCurrentRouteMetrics();
+  const fare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin).total;
   const payment = (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT)) ||
                   (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods[0]) ||
                   { id: 'pm-upi', type: 'UPI', title: 'Google Pay UPI', detail: 'Fast & Secure UPI' };
-  const [isPaid, setIsPaid] = useState(false);
+  const [payState, setPayState] = useState(() => (GLOBAL_ACTIVE_RIDE?.paymentStatus === 'Paid' ? 'paid' : 'idle')); // idle | processing | test_checkout | pending | paid | failed | cancelled
   const [selectedTip, setSelectedTip] = useState(0);
+  const [payError, setPayError] = useState('');
+  const [pendingOrder, setPendingOrder] = useState(null);
+  const [transactionId, setTransactionId] = useState(() => GLOBAL_ACTIVE_RIDE?.transactionId || '');
 
+  const isPaid = payState === 'paid';
   const tips = [0, 20, 30, 50];
   const totalWithTip = fare + selectedTip;
+  const activeRideId = GLOBAL_ACTIVE_RIDE?.id || '';
 
-  const handleConfirmPay = () => {
-    setIsPaid(true);
+  const applyPaidResult = (res) => {
+    const txn = res?.transactionId || '';
+    setTransactionId(txn);
+    setPayError('');
+    setPendingOrder(null);
+    setPayState('paid');
+    if (GLOBAL_ACTIVE_RIDE) {
+      GLOBAL_ACTIVE_RIDE.paymentStatus = 'Paid';
+      GLOBAL_ACTIVE_RIDE.paymentMethod = payment.title;
+      GLOBAL_ACTIVE_RIDE.tipAmount = selectedTip;
+      GLOBAL_ACTIVE_RIDE.transactionId = txn;
+      try { sessionStorage.setItem('fg_active_ride', JSON.stringify(GLOBAL_ACTIVE_RIDE)); } catch (e) {}
+    }
+    GLOBAL_LAST_RECEIPT = {
+      rideId: activeRideId,
+      distanceKm: routeMetrics.distanceKm,
+      durationMin: routeMetrics.durationMin,
+      fare,
+      tipAmount: selectedTip,
+      total: totalWithTip,
+      paymentMethod: payment.title,
+      paymentStatus: 'Paid',
+      transactionId: txn,
+    };
+  };
+
+  const settlePayment = async (extraPayload = {}) => {
+    if (!activeRideId) {
+      setPayState('failed');
+      setPayError('No active confirmed ride found. Please book and start a ride first.');
+      return;
+    }
+    setPayState('processing');
+    setPayError('');
+    try {
+      const res = await RideXAPI.payRide(activeRideId, {
+        method: payment.type,
+        amount: fare,
+        tipAmount: selectedTip,
+        ...extraPayload,
+      });
+      if (res && res.success) {
+        applyPaidResult(res);
+      } else {
+        setPayState('failed');
+        setPayError(res?.error || 'Payment confirmation was not completed.');
+      }
+    } catch (err) {
+      const status = err?.data?.paymentStatus || '';
+      if (err?.status === 202 || status === 'Pending') {
+        setPayState('pending');
+        setPayError(err?.data?.message || 'Payment is pending confirmation from UPI/Bank.');
+      } else if (status === 'Cancelled') {
+        setPayState('cancelled');
+        setPendingOrder(null);
+        setPayError(err?.message || 'Payment was cancelled.');
+      } else {
+        setPayState('failed');
+        setPayError(err?.message || 'Payment failed. Check connection or try another payment method.');
+      }
+    }
+  };
+
+  const handleConfirmPay = async () => {
+    if (payState === 'processing' || isPaid) return;
+    if (!activeRideId) {
+      setPayState('failed');
+      setPayError('No confirmed booking linked to this checkout. Book a ride before settling payment.');
+      return;
+    }
+
+    const pType = String(payment.type || 'UPI').toUpperCase();
+    if (pType === 'CASH' || pType === 'WALLET') {
+      return settlePayment();
+    }
+
+    setPayState('processing');
+    setPayError('');
+    try {
+      const order = await RideXAPI.createRidePaymentOrder(activeRideId, {
+        amount: fare,
+        tipAmount: selectedTip,
+        method: pType,
+      });
+      if (order?.mode === 'razorpay' && order.keyId && order.orderId) {
+        const loadRazorpay = () => new Promise((resolve, reject) => {
+          if (window.Razorpay) return resolve(window.Razorpay);
+          const s = document.createElement('script');
+          s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          s.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Razorpay SDK unavailable.')));
+          s.onerror = () => reject(new Error('Unable to load Razorpay Checkout.'));
+          document.body.appendChild(s);
+        });
+        const RazorpaySDK = await loadRazorpay();
+        const rzp = new RazorpaySDK({
+          key: order.keyId,
+          amount: order.amount,
+          currency: order.currency || 'INR',
+          name: 'FG DRIVO',
+          description: `Ride ${activeRideId}`,
+          order_id: order.orderId,
+          handler: (resp) => settlePayment({
+            razorpay_order_id: resp.razorpay_order_id,
+            razorpay_payment_id: resp.razorpay_payment_id,
+            razorpay_signature: resp.razorpay_signature,
+          }),
+          modal: {
+            ondismiss: () => settlePayment({ outcome: 'cancelled', orderId: order.orderId }),
+          },
+        });
+        rzp.on('payment.failed', () => settlePayment({ outcome: 'failed', orderId: order.orderId }));
+        rzp.open();
+        return;
+      }
+
+      if (order?.mode === 'test' && order.orderId) {
+        setPendingOrder(order);
+        setPayState('test_checkout');
+        return;
+      }
+      throw new Error(order?.error || 'Unable to initialize payment gateway.');
+    } catch (err) {
+      setPayState('failed');
+      setPayError(err?.message || 'Unable to start checkout.');
+    }
   };
 
   return (
@@ -5986,8 +6457,8 @@ export function Screen21ConfirmPayment({ onNavigate }) {
           <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: isPaid ? '#DCFCE7' : '#ECE5F8', color: isPaid ? '#16A34A' : '#5427A8', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
             {isPaid ? <CheckCircle2 size={32} /> : <CreditCard size={28} />}
           </div>
-          <div style={{ fontSize: '12px', fontWeight: 800, color: isPaid ? '#16A34A' : '#6B5B7D', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
-            {isPaid ? 'Payment Confirmed' : 'Total Amount Due'}
+          <div style={{ fontSize: '12px', fontWeight: 800, color: isPaid ? '#16A34A' : payState === 'pending' ? '#D97706' : (payState === 'failed' || payState === 'cancelled') ? '#DC2626' : '#6B5B7D', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
+            {isPaid ? 'Payment Confirmed' : payState === 'pending' ? 'Payment Pending' : payState === 'failed' ? 'Payment Failed' : payState === 'cancelled' ? 'Payment Cancelled' : 'Total Amount Due'}
           </div>
           <div style={{ fontSize: '38px', fontWeight: 900, color: isPaid ? '#16A34A' : '#5427A8', margin: '4px 0' }}>
             ₹{totalWithTip}
@@ -5997,12 +6468,34 @@ export function Screen21ConfirmPayment({ onNavigate }) {
               (Fare ₹{fare} + Driver Tip ₹{selectedTip})
             </div>
           )}
-          {isPaid && (
+          {isPaid && transactionId && (
             <div style={{ marginTop: '8px', fontSize: '11px', color: '#16A34A', fontWeight: 700, backgroundColor: '#DCFCE7', display: 'inline-block', padding: '3px 10px', borderRadius: '6px' }}>
-              Transaction ID: TXN-FG-{Date.now().toString().slice(-6)}
+              Ref: {transactionId}
+            </div>
+          )}
+          {payError && (
+            <div role="alert" style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '10px', backgroundColor: payState === 'pending' ? '#FEF3C7' : '#FEF2F2', color: payState === 'pending' ? '#92400E' : '#B91C1C', fontSize: '12px', fontWeight: 700 }}>
+              {payError}
             </div>
           )}
         </div>
+
+        {payState === 'test_checkout' && pendingOrder && (
+          <div style={{ backgroundColor: '#FFFBEB', border: '1.5px solid #F5C400', borderRadius: '16px', padding: '14px', marginBottom: '16px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 800, color: '#24153F', marginBottom: '4px' }}>
+              Test Payment Service ({pendingOrder.orderId})
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#6B5B7D', marginBottom: '10px' }}>
+              Select a gateway outcome for ₹{totalWithTip} ({payment.title}):
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <button type="button" onClick={() => settlePayment({ outcome: 'success', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: 'none', backgroundColor: '#16A34A', color: '#FFFFFF', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Approve Test Pay</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'pending', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: '1px solid #F59E0B', backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Simulate Pending</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'failed', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: '1px solid #FCA5A5', backgroundColor: '#FEE2E2', color: '#B91C1C', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Simulate Failed</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'cancelled', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', color: '#475569', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Cancel Payment</button>
+            </div>
+          </div>
+        )}
 
         {/* Selected Payment Method Card */}
         <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1.5px solid #E5DFF0', padding: '14px', marginBottom: '16px' }}>
@@ -6082,7 +6575,7 @@ export function Screen21ConfirmPayment({ onNavigate }) {
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '11px', color: '#6B5B7D' }}>TRIP DISTANCE</div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: '#24153F' }}>7.8 km (22m)</div>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: '#24153F' }}>{routeMetrics.distanceKm} km ({routeMetrics.durationMin}m)</div>
           </div>
         </div>
       </div>
@@ -6091,26 +6584,34 @@ export function Screen21ConfirmPayment({ onNavigate }) {
       <div style={{ padding: '16px 20px', borderTop: '1.5px solid #E5DFF0', backgroundColor: '#FFFFFF', display: 'flex', flexDirection: 'column', gap: '10px', boxShadow: '0 -4px 16px rgba(36,21,63,0.06)' }}>
         {!isPaid ? (
           <button
+            type="button"
+            disabled={payState === 'processing' || payState === 'test_checkout'}
             onClick={handleConfirmPay}
             style={{
               width: '100%',
               height: '52px',
-              backgroundColor: '#F5C400',
+              backgroundColor: payState === 'processing' || payState === 'test_checkout' ? '#E2E8F0' : '#F5C400',
               color: '#24153F',
               fontWeight: 800,
               fontSize: '15px',
               borderRadius: '14px',
-              boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)',
+              boxShadow: payState === 'processing' ? 'none' : '0 4px 16px rgba(245, 196, 0, 0.4)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: '8px',
               border: 'none',
-              cursor: 'pointer',
+              cursor: payState === 'processing' ? 'wait' : 'pointer',
             }}
           >
-            <span>Confirm & Pay ₹{totalWithTip}</span>
-            <ChevronRight size={18} strokeWidth={3} />
+            <span>
+              {payState === 'processing'
+                ? 'Processing Payment...'
+                : payState === 'failed' || payState === 'cancelled' || payState === 'pending'
+                  ? `Retry Payment • ₹${totalWithTip}`
+                  : `Confirm & Pay ₹${totalWithTip}`}
+            </span>
+            {payState !== 'processing' && <ChevronRight size={18} strokeWidth={3} />}
           </button>
         ) : (
           <>
@@ -6163,6 +6664,9 @@ export function Screen21ConfirmPayment({ onNavigate }) {
 export function Screen22Rating({ onNavigate }) {
   const activeDriver = getActiveDriver();
   const [stars, setStars] = useState(5);
+  const [comment, setComment] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [ratingError, setRatingError] = useState('');
   const [selectedTags, setSelectedTags] = useState(['Clean vehicle', 'Friendly driver', 'Smooth ride']);
   const tags = ['Clean vehicle', 'Friendly driver', 'Smooth ride', 'On time', 'Safe driving', 'Great music'];
 
@@ -6228,55 +6732,176 @@ export function Screen22Rating({ onNavigate }) {
         </div>
 
         <textarea
-          placeholder="Leave an optional tip or feedback for your driver..."
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Leave an optional feedback note for your driver..."
           rows={3}
           style={{ width: '100%', backgroundColor: '#F8F6FD', border: '1.5px solid #E5DFF0', borderRadius: '12px', padding: '12px', fontSize: '13px', color: '#24153F', outline: 'none', resize: 'none' }}
         />
+        {ratingError && (
+          <div role="alert" style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '10px', backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', color: '#B91C1C', fontSize: '12px', fontWeight: 700 }}>
+            {ratingError}
+          </div>
+        )}
       </div>
 
-      <button
-        onClick={() => {
-          RideXAPI.rateRide('RX-99410', {
-            stars,
-            feedbackTags: selectedTags,
-            comment: '',
-          }).catch((err) => console.warn('Offline rate fallback:', err));
-          onNavigate('s23_receipt');
-        }}
-        style={{ width: '100%', height: '52px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)', border: 'none', cursor: 'pointer' }}
-      >
-        Submit Feedback
-      </button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <button
+          type="button"
+          disabled={isSubmitting}
+          onClick={async () => {
+            if (isSubmitting) return;
+            const rideId = GLOBAL_ACTIVE_RIDE?.id || GLOBAL_LAST_RECEIPT?.rideId;
+            if (!rideId) {
+              onNavigate('s23_receipt');
+              return;
+            }
+            setIsSubmitting(true);
+            setRatingError('');
+            try {
+              await RideXAPI.rateRide(rideId, {
+                stars,
+                feedbackTags: selectedTags,
+                comment: comment.trim(),
+              });
+              onNavigate('s23_receipt');
+            } catch (err) {
+              setRatingError(err?.message || 'Unable to submit rating right now. You can retry or view your receipt.');
+            } finally {
+              setIsSubmitting(false);
+            }
+          }}
+          style={{ width: '100%', height: '52px', backgroundColor: isSubmitting ? '#E2E8F0' : '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)', border: 'none', cursor: isSubmitting ? 'wait' : 'pointer' }}
+        >
+          {isSubmitting ? 'Submitting Feedback...' : 'Submit Feedback'}
+        </button>
+        {ratingError && (
+          <button type="button" onClick={() => onNavigate('s23_receipt')} style={{ width: '100%', height: '42px', backgroundColor: 'transparent', color: '#5427A8', fontWeight: 700, fontSize: '13px', border: '1px solid #D8CDF3', borderRadius: '12px', cursor: 'pointer' }}>
+            Continue to Receipt
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
 // Screen 23 — Receipt (Shifted from 22)
 export function Screen23Receipt({ onNavigate }) {
+  const routeMetrics = getCurrentRouteMetrics();
+  const rideId = GLOBAL_LAST_RECEIPT?.rideId || GLOBAL_ACTIVE_RIDE?.id || GLOBAL_SELECTED_HISTORY_RIDE?.id || '';
+  const fallbackBreakdown = calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin, GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_LAST_RECEIPT?.fare || GLOBAL_BARGAIN_FARE);
+  const [receipt, setReceipt] = useState(() => ({
+    rideId: rideId || 'CURRENT',
+    date: GLOBAL_SELECTED_HISTORY_RIDE?.date || new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+    pickup: GLOBAL_SELECTED_HISTORY_RIDE?.pickup || GLOBAL_ACTIVE_RIDE?.pickup || GLOBAL_PICKUP_LOCATION || 'Pickup Location',
+    destination: GLOBAL_SELECTED_HISTORY_RIDE?.destination || GLOBAL_ACTIVE_RIDE?.destination || GLOBAL_DESTINATION_LOCATION || 'Destination Point',
+    distanceKm: fallbackBreakdown.distanceKm,
+    durationMin: fallbackBreakdown.durationMin,
+    breakdown: {
+      ...fallbackBreakdown,
+      tipAmount: GLOBAL_LAST_RECEIPT?.tipAmount || GLOBAL_ACTIVE_RIDE?.tipAmount || 0,
+      total: fallbackBreakdown.total + (GLOBAL_LAST_RECEIPT?.tipAmount || GLOBAL_ACTIVE_RIDE?.tipAmount || 0),
+    },
+    paymentMethod: GLOBAL_LAST_RECEIPT?.paymentMethod || GLOBAL_ACTIVE_RIDE?.paymentMethod || 'UPI',
+    paymentStatus: GLOBAL_LAST_RECEIPT?.paymentStatus || GLOBAL_ACTIVE_RIDE?.paymentStatus || 'Paid',
+    transactionId: GLOBAL_LAST_RECEIPT?.transactionId || GLOBAL_ACTIVE_RIDE?.transactionId || '',
+  }));
+  const [shareMsg, setShareMsg] = useState('');
+
+  useEffect(() => {
+    if (!rideId) return;
+    let cancelled = false;
+    RideXAPI.getReceipt(rideId)
+      .then((res) => {
+        if (!cancelled && res && res.breakdown) {
+          setReceipt(res);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [rideId]);
+
+  const handleShareReceipt = async () => {
+    const summary = `FG DRIVO Receipt (${receipt.rideId}): ${receipt.pickup} -> ${receipt.destination} | ${receipt.distanceKm} km, ${receipt.durationMin} mins | Total: ₹${Number(receipt.breakdown?.total || 0).toFixed(2)} (${receipt.paymentMethod})`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `FG DRIVO Receipt ${receipt.rideId}`, text: summary });
+        setShareMsg('Receipt shared successfully.');
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(summary);
+        setShareMsg('Receipt summary copied to clipboard.');
+        return;
+      }
+      setShareMsg('Sharing is unavailable on this browser.');
+    } catch (err) {
+      setShareMsg(err?.name === 'AbortError' ? 'Share cancelled.' : 'Unable to share receipt.');
+    }
+  };
+
+  const handleDownloadReceipt = () => {
+    try {
+      const lines = [
+        `FG DRIVO TRIP RECEIPT`,
+        `Trip ID: ${receipt.rideId}`,
+        `Date: ${receipt.date}`,
+        `Pickup: ${receipt.pickup}`,
+        `Destination: ${receipt.destination}`,
+        `Distance: ${receipt.distanceKm} km | Duration: ${receipt.durationMin} mins`,
+        `Base Fare: Rs.${receipt.breakdown.baseFare}`,
+        `Distance Fare: Rs.${receipt.breakdown.distanceFare}`,
+        `Time Fare: Rs.${receipt.breakdown.timeFare}`,
+        `Platform Fee: Rs.${receipt.breakdown.platformFee}`,
+        `Taxes (5%): Rs.${receipt.breakdown.taxes}`,
+        `Discount: -Rs.${receipt.breakdown.discount}`,
+        receipt.breakdown.tipAmount ? `Driver Tip: Rs.${receipt.breakdown.tipAmount}` : '',
+        `Total Paid (${receipt.paymentMethod}): Rs.${receipt.breakdown.total}`,
+        receipt.transactionId ? `Transaction Ref: ${receipt.transactionId}` : '',
+      ].filter(Boolean).join('\n');
+      const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fg-drivo-receipt-${receipt.rideId || 'trip'}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setShareMsg('Receipt downloaded cleanly.');
+    } catch {
+      window.print?.();
+    }
+  };
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF' }}>
+        <button onClick={() => onNavigate('s07_home')} aria-label="Back to Home" style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer' }}>
           <ArrowLeft size={20} />
         </button>
         <span style={{ fontSize: '17px', fontWeight: 800 }}>Trip Receipt</span>
-        <button onClick={() => alert('Receipt shared!')} style={{ color: '#F5C400' }}>
+        <button onClick={handleShareReceipt} aria-label="Share Receipt" style={{ color: '#F5C400', background: 'none', border: 'none', cursor: 'pointer' }}>
           <Share2 size={18} />
         </button>
       </div>
 
       <div style={{ flex: 1, padding: '20px', overflowY: 'auto' }}>
+        {shareMsg && (
+          <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '10px', backgroundColor: '#ECFDF5', border: '1px solid #86EFAC', color: '#166534', fontSize: '12px', fontWeight: 700 }}>
+            {shareMsg}
+          </div>
+        )}
         {/* Receipt Container (White 30% Canvas) */}
         <div style={{ backgroundColor: '#F8F6FD', borderRadius: '18px', padding: '20px', border: '1.5px solid #E5DFF0', marginBottom: '16px', boxShadow: '0 4px 14px rgba(84,39,168,0.06)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px dashed #D8CDF3', paddingBottom: '14px', marginBottom: '14px' }}>
             <div>
               <RideXLogo size="sm" />
-              <div style={{ fontSize: '11px', color: '#6B5B7D', marginTop: '4px' }}>Trip ID: RX-99410</div>
+              <div style={{ fontSize: '11px', color: '#6B5B7D', marginTop: '4px' }}>Trip ID: {receipt.rideId}</div>
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: '11px', color: '#6B5B7D' }}>DATE & TIME</div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: '#24153F' }}>30 Sep 2026, 03:07 PM</div>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: '#24153F' }}>{receipt.date}</div>
             </div>
           </div>
 
@@ -6284,11 +6909,11 @@ export function Screen23Receipt({ onNavigate }) {
           <div style={{ marginBottom: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontSize: '13px' }}>
               <div style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#F5C400' }} />
-              <span style={{ color: '#24153F', fontWeight: 600 }}>{GLOBAL_PICKUP_LOCATION || 'Dindigul Junction'}</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>{receipt.pickup}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
               <div style={{ width: '6px', height: '6px', backgroundColor: '#5427A8' }} />
-              <span style={{ color: '#24153F', fontWeight: 600 }}>{GLOBAL_DESTINATION_LOCATION || 'Palani Road, Dindigul'}</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>{receipt.destination}</span>
             </div>
           </div>
 
@@ -6296,30 +6921,46 @@ export function Screen23Receipt({ onNavigate }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px', color: '#6B5B7D' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>Base Fare</span>
-              <span style={{ color: '#24153F', fontWeight: 600 }}>₹69.00</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>₹{Number(receipt.breakdown.baseFare || 0).toFixed(2)}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Distance Fare (7.8 km)</span>
-              <span style={{ color: '#24153F', fontWeight: 600 }}>₹117.00</span>
+              <span>Distance Fare ({receipt.distanceKm} km)</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>₹{Number(receipt.breakdown.distanceFare || 0).toFixed(2)}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Time Fare (22 mins)</span>
-              <span style={{ color: '#24153F', fontWeight: 600 }}>₹44.00</span>
+              <span>Time Fare ({receipt.durationMin} mins)</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>₹{Number(receipt.breakdown.timeFare || 0).toFixed(2)}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Platform Fee</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>₹{Number(receipt.breakdown.platformFee || 0).toFixed(2)}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>GST & Municipal Fee (5%)</span>
-              <span style={{ color: '#24153F', fontWeight: 600 }}>₹18.00</span>
+              <span style={{ color: '#24153F', fontWeight: 600 }}>₹{Number(receipt.breakdown.taxes || 0).toFixed(2)}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#16A34A', fontWeight: 700 }}>
-              <span>First Ride Promotion</span>
-              <span>-₹20.00</span>
+              <span>Promo Discount</span>
+              <span>-₹{Number(receipt.breakdown.discount || 0).toFixed(2)}</span>
             </div>
+            {Number(receipt.breakdown.negotiatedAdjustment || 0) !== 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#5427A8', fontWeight: 700 }}>
+                <span>Negotiated Adjustment</span>
+                <span>{receipt.breakdown.negotiatedAdjustment > 0 ? `+₹${Number(receipt.breakdown.negotiatedAdjustment).toFixed(2)}` : `-₹${Math.abs(Number(receipt.breakdown.negotiatedAdjustment)).toFixed(2)}`}</span>
+              </div>
+            )}
+            {Number(receipt.breakdown.tipAmount || 0) > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#24153F', fontWeight: 700 }}>
+                <span>Driver Tip</span>
+                <span>₹{Number(receipt.breakdown.tipAmount).toFixed(2)}</span>
+              </div>
+            )}
 
             <div style={{ height: '1px', backgroundColor: '#E5DFF0', margin: '8px 0' }} />
 
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '17px', fontWeight: 900, color: '#24153F' }}>
-              <span>Total Paid</span>
-              <span style={{ color: '#5427A8', fontSize: '20px' }}>₹284.00</span>
+              <span>Total Paid ({receipt.paymentMethod})</span>
+              <span style={{ color: '#5427A8', fontSize: '20px' }}>₹{Number(receipt.breakdown.total || 0).toFixed(2)}</span>
             </div>
           </div>
         </div>
@@ -6327,10 +6968,10 @@ export function Screen23Receipt({ onNavigate }) {
 
       <div style={{ padding: '16px 20px', borderTop: '1.5px solid #E5DFF0', display: 'flex', gap: '10px' }}>
         <button
-          onClick={() => alert('Receipt PDF downloaded!')}
-          style={{ flex: 1, height: '48px', backgroundColor: '#F8F6FD', border: '1.5px solid #E5DFF0', color: '#24153F', fontWeight: 700, fontSize: '14px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+          onClick={handleDownloadReceipt}
+          style={{ flex: 1, height: '48px', backgroundColor: '#F8F6FD', border: '1.5px solid #E5DFF0', color: '#24153F', fontWeight: 700, fontSize: '14px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', cursor: 'pointer' }}
         >
-          <Download size={16} color="#5427A8" /> Download PDF
+          <Download size={16} color="#5427A8" /> Save Receipt
         </button>
         <button
           onClick={() => onNavigate('s07_home')}
@@ -6356,9 +6997,11 @@ export function Screen23RideHistory({ onNavigate }) {
   const [tab, setTab] = useState('completed');
   const [rides, setRides] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
+  const loadHistory = () => {
     setIsLoading(true);
+    setLoadError('');
     RideXAPI.getRideHistory()
       .then((data) => {
         if (data && Array.isArray(data.rides)) {
@@ -6369,9 +7012,14 @@ export function Screen23RideHistory({ onNavigate }) {
       })
       .catch((err) => {
         console.warn('[FG DRIVO] Ride history fetch error:', err);
+        setLoadError(err?.message || 'Unable to load your ride history.');
         setRides([]);
       })
       .finally(() => setIsLoading(false));
+  };
+
+  useEffect(() => {
+    loadHistory();
   }, []);
 
   const completedRides = rides.filter(r => (r.status || '').toLowerCase() === 'completed');
@@ -6417,7 +7065,18 @@ export function Screen23RideHistory({ onNavigate }) {
 
       {/* List */}
       <div style={{ flex: 1, padding: '16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {tab === 'upcoming' && (
+        {isLoading && (
+          <div style={{ textAlign: 'center', padding: '32px 20px', color: '#6B5B7D', fontSize: '13px', fontWeight: 700 }}>
+            Loading trip history...
+          </div>
+        )}
+        {!isLoading && loadError && (
+          <div style={{ backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '14px', padding: '14px', color: '#B91C1C', fontSize: '12.5px', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+            <span>{loadError}</span>
+            <button type="button" onClick={loadHistory} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: '#5427A8', color: '#FFFFFF', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Retry</button>
+          </div>
+        )}
+        {!isLoading && tab === 'upcoming' && (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: '#6B5B7D' }}>
             <Clock size={36} color="#5427A8" style={{ margin: '0 auto 12px' }} />
             <div style={{ fontSize: '16px', fontWeight: 800, color: '#24153F', marginBottom: '4px' }}>No Upcoming Rides</div>
@@ -6442,7 +7101,10 @@ export function Screen23RideHistory({ onNavigate }) {
         {tab === 'completed' && completedRides.map((ride) => (
           <div
             key={ride.id}
-            onClick={() => onNavigate('s24_ride_details')}
+            onClick={() => {
+              GLOBAL_SELECTED_HISTORY_RIDE = ride;
+              onNavigate('s24_ride_details');
+            }}
             style={{ backgroundColor: '#F8F6FD', borderRadius: '16px', padding: '16px', border: '1.5px solid #E5DFF0', cursor: 'pointer', boxShadow: '0 2px 8px rgba(36,21,63,0.04)' }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
@@ -6496,10 +7158,19 @@ export function Screen23RideHistory({ onNavigate }) {
 // Screen 24 — Ride Details
 export function Screen24RideDetails({ onNavigate }) {
   const activeDriver = getActiveDriver();
+  const ride = GLOBAL_SELECTED_HISTORY_RIDE || {
+    id: GLOBAL_ACTIVE_RIDE?.id || 'RX-CURRENT',
+    pickup: GLOBAL_PICKUP_LOCATION || 'Pickup Location',
+    destination: GLOBAL_DESTINATION_LOCATION || 'Destination Point',
+    fare: GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || 0,
+    driver: activeDriver.name,
+    vehicle: activeDriver.vehicle?.model || 'FG DRIVO Sedan',
+    ratingGiven: 5,
+  };
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
-        <button onClick={() => onNavigate('s23_ride_history')} style={{ color: '#FFFFFF' }}>
+        <button onClick={() => onNavigate('s23_ride_history')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer' }}>
           <ArrowLeft size={20} />
         </button>
         <span style={{ fontSize: '17px', fontWeight: 800 }}>Ride Details</span>
@@ -6512,21 +7183,21 @@ export function Screen24RideDetails({ onNavigate }) {
       <div style={{ flex: 1, padding: '16px 20px', overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
           <div>
-            <div style={{ fontSize: '11px', color: '#16A34A', fontWeight: 800 }}>COMPLETED TRIP</div>
-            <div style={{ fontSize: '18px', fontWeight: 900, color: '#24153F' }}>Trip #RX-99410</div>
+            <div style={{ fontSize: '11px', color: '#16A34A', fontWeight: 800 }}>{(ride.status || 'COMPLETED').toUpperCase()} TRIP</div>
+            <div style={{ fontSize: '18px', fontWeight: 900, color: '#24153F' }}>Trip #{ride.id}</div>
           </div>
-          <span style={{ fontSize: '22px', fontWeight: 900, color: '#5427A8' }}>₹284</span>
+          <span style={{ fontSize: '22px', fontWeight: 900, color: '#5427A8' }}>₹{ride.fare}</span>
         </div>
 
         {/* Route Info */}
         <div style={{ backgroundColor: '#F8F6FD', borderRadius: '14px', padding: '14px', marginBottom: '14px', border: '1.5px solid #E5DFF0' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontSize: '13px' }}>
             <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#F5C400' }} />
-            <span style={{ fontWeight: 700, color: '#24153F' }}>Dindigul Junction Railway Station</span>
+            <span style={{ fontWeight: 700, color: '#24153F' }}>{ride.pickup}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
             <div style={{ width: '8px', height: '8px', backgroundColor: '#5427A8' }} />
-            <span style={{ fontWeight: 700, color: '#24153F' }}>Palani Road Bypass, Dindigul</span>
+            <span style={{ fontWeight: 700, color: '#24153F' }}>{ride.destination}</span>
           </div>
         </div>
 
@@ -6534,11 +7205,11 @@ export function Screen24RideDetails({ onNavigate }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', backgroundColor: '#F8F6FD', borderRadius: '14px', padding: '12px', marginBottom: '16px', border: '1.5px solid #E5DFF0' }}>
           <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundImage: `url(${activeDriver.avatar})`, backgroundSize: 'cover', border: '2px solid #5427A8' }} />
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: '14px', fontWeight: 800, color: '#24153F' }}>Vikram Rathore</div>
-            <div style={{ fontSize: '12px', color: '#6B5B7D' }}>Hyundai Verna (KA 01 MJ 3321)</div>
+            <div style={{ fontSize: '14px', fontWeight: 800, color: '#24153F' }}>{ride.driver || activeDriver.name}</div>
+            <div style={{ fontSize: '12px', color: '#6B5B7D' }}>{ride.vehicle || 'FG DRIVO Fleet'}</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '3px', color: '#24153F', backgroundColor: '#F5C400', padding: '3px 8px', borderRadius: '6px', fontSize: '12px', fontWeight: 800 }}>
-            <Star size={12} fill="#24153F" /> 5.0
+            <Star size={12} fill="#24153F" /> {ride.ratingGiven || '5.0'}
           </div>
         </div>
 
@@ -8851,55 +9522,113 @@ export function Screen30EditProfile({ onNavigate }) {
 
 // Screen 31 — Safety Center
 export function Screen31Safety({ onNavigate }) {
+  const [settings] = useAppSettings();
   const [sosConfirming, setSosConfirming] = useState(false);
+  const [sosState, setSosState] = useState('idle'); // idle | sending | sent | error
+  const [sosNotice, setSosNotice] = useState('');
+  const [sosAlertId, setSosAlertId] = useState('');
+  const [shareFeedback, setShareFeedback] = useState(null);
+  const [contactsCount, setContactsCount] = useState(0);
+
+  useEffect(() => {
+    RideXAPI.getEmergencyContacts()
+      .then((res) => {
+        if (res && Array.isArray(res.contacts)) setContactsCount(res.contacts.length);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleDispatchSos = async () => {
+    if (sosState === 'sending') return;
+    setSosState('sending');
+    setSosNotice('');
+    try {
+      const coords = GLOBAL_USER_GPS_COORDS || GLOBAL_PICKUP_COORDS || [10.3673, 77.9803];
+      const res = await RideXAPI.triggerSOS({
+        lat: coords[0],
+        lng: coords[1],
+        rideId: GLOBAL_ACTIVE_RIDE?.id || null,
+        isApproximate: Boolean(GLOBAL_GPS_META?.isFallback || !GLOBAL_USER_GPS_COORDS),
+      });
+      if (!res || !res.success) {
+        throw new Error(res?.error || 'Safety Dispatch did not confirm SOS alert.');
+      }
+      setSosState('sent');
+      setSosAlertId(res.alertId || res.log?.id || '');
+      setSosNotice(res.message || 'SOS alert confirmed by FG DRIVO Safety Desk.');
+      setSosConfirming(false);
+    } catch (err) {
+      setSosState('error');
+      setSosNotice(err?.message || 'Network unavailable — SOS alert could not be delivered. Please dial 112 directly.');
+    }
+  };
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', padding: '20px' }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', padding: 'max(20px, calc(env(safe-area-inset-top, 0px) + 12px)) 20px 20px', overflowY: 'auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
-        <button onClick={() => onNavigate('s07_home')} style={{ color: '#24153F' }}>
+        <button onClick={() => onNavigate('s07_home')} aria-label="Back to Home" style={{ color: '#24153F', background: 'none', border: 'none', cursor: 'pointer', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center' }}>
           <ArrowLeft size={20} />
         </button>
-        <span style={{ fontSize: '17px', fontWeight: 800, color: '#24153F' }}>Safety Center</span>
+        <span style={{ fontSize: '17px', fontWeight: 800, color: '#24153F' }}>{tr('Safety Center', settings.language)}</span>
       </div>
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {/* Emergency SOS High-Alert Action with Guard */}
+        {/* Emergency SOS High-Alert Action with Confirmed Delivery */}
         <div style={{ backgroundColor: '#FFF5F5', border: '1.5px solid #FCA5A5', borderRadius: '18px', padding: '20px', textAlign: 'center' }}>
           <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#EF4444', color: '#FFFFFF', margin: '0 auto 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 20px rgba(239, 68, 68, 0.4)' }}>
             <AlertTriangle size={28} />
           </div>
           <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#24153F', marginBottom: '4px' }}>Emergency Assistance</h2>
-          <p style={{ fontSize: '12px', color: '#6B5B7D', marginBottom: '16px' }}>
-            Instantly alerts police dispatch & your trusted contacts with live GPS coordinates.
+          <p style={{ fontSize: '12px', color: '#6B5B7D', marginBottom: '14px' }}>
+            Logs your live coordinates with FG DRIVO 24x7 Safety Desk and alerts your emergency contacts.
           </p>
+
+          {sosState === 'sent' && (
+            <div role="status" style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '12px', backgroundColor: '#ECFDF5', border: '1px solid #86EFAC', color: '#166534', fontSize: '12.5px', fontWeight: 700, textAlign: 'left' }}>
+              {sosNotice} {sosAlertId ? `(Alert ID: ${sosAlertId})` : ''}
+            </div>
+          )}
+          {sosState === 'error' && (
+            <div role="alert" style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '12px', backgroundColor: '#FEE2E2', border: '1px solid #F87171', color: '#991B1B', fontSize: '12.5px', fontWeight: 700, textAlign: 'left' }}>
+              {sosNotice}
+            </div>
+          )}
 
           {!sosConfirming ? (
             <button
+              type="button"
               onClick={() => setSosConfirming(true)}
-              style={{ width: '100%', height: '48px', backgroundColor: '#EF4444', color: '#FFFFFF', fontWeight: 800, fontSize: '14px', borderRadius: '12px', boxShadow: '0 4px 14px rgba(239, 68, 68, 0.3)' }}
+              style={{ width: '100%', height: '48px', backgroundColor: '#EF4444', color: '#FFFFFF', fontWeight: 800, fontSize: '14px', borderRadius: '12px', boxShadow: '0 4px 14px rgba(239, 68, 68, 0.3)', border: 'none', cursor: 'pointer', marginBottom: '10px' }}
             >
-              Trigger Emergency SOS (112)
+              {sosState === 'sent' ? 'Send Follow-up SOS Alert' : tr('Trigger Emergency SOS (112)', settings.language)}
             </button>
           ) : (
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
               <button
+                type="button"
+                disabled={sosState === 'sending'}
                 onClick={() => setSosConfirming(false)}
-                style={{ flex: 1, height: '44px', backgroundColor: '#F8F6FD', borderRadius: '10px', color: '#6B5B7D', fontSize: '12px', fontWeight: 700, border: '1px solid #E5DFF0' }}
+                style={{ flex: 1, height: '44px', backgroundColor: '#F8F6FD', borderRadius: '10px', color: '#6B5B7D', fontSize: '12px', fontWeight: 700, border: '1px solid #E5DFF0', cursor: 'pointer' }}
               >
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  RideXAPI.triggerSOS().catch(console.error);
-                  alert('EMERGENCY SOS DISPATCHED: Authorities and trusted contacts notified via FG DRIVO Safety Dispatch API.');
-                  setSosConfirming(false);
-                }}
-                style={{ flex: 1.5, height: '44px', backgroundColor: '#DC2626', borderRadius: '10px', color: '#FFFFFF', fontSize: '12px', fontWeight: 800 }}
+                type="button"
+                disabled={sosState === 'sending'}
+                onClick={handleDispatchSos}
+                style={{ flex: 1.5, height: '44px', backgroundColor: sosState === 'sending' ? '#991B1B' : '#DC2626', borderRadius: '10px', color: '#FFFFFF', fontSize: '12px', fontWeight: 800, border: 'none', cursor: sosState === 'sending' ? 'wait' : 'pointer' }}
               >
-                CONFIRM SOS NOW
+                {sosState === 'sending' ? 'DISPATCHING SOS...' : 'CONFIRM SOS NOW'}
               </button>
             </div>
           )}
+
+          <a
+            href="tel:112"
+            style={{ width: '100%', height: '44px', backgroundColor: '#24153F', color: '#F5C400', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '13.5px', fontWeight: 800, textDecoration: 'none' }}
+          >
+            <Phone size={16} /> {tr('Call 112 Directly', settings.language)}
+          </a>
         </div>
 
         {/* Safety Tools Grid */}
@@ -8910,17 +9639,30 @@ export function Screen31Safety({ onNavigate }) {
           >
             <Shield size={22} color="#5427A8" style={{ marginBottom: '8px' }} />
             <div style={{ fontSize: '14px', fontWeight: 800, color: '#24153F' }}>Trusted Contacts</div>
-            <div style={{ fontSize: '11px', color: '#6B5B7D' }}>2 Contacts Synced</div>
+            <div style={{ fontSize: '11px', color: '#6B5B7D' }}>{contactsCount} Contact{contactsCount === 1 ? '' : 's'} Linked</div>
           </div>
           <div
-            onClick={() => alert('Live trip sharing active!')}
+            onClick={async () => {
+              const res = await shareLiveTripLink({
+                rideId: GLOBAL_ACTIVE_RIDE?.id || '',
+                pickup: GLOBAL_PICKUP_LOCATION || GLOBAL_ACTIVE_RIDE?.pickup,
+                destination: GLOBAL_DESTINATION_LOCATION || GLOBAL_ACTIVE_RIDE?.destination,
+              });
+              setShareFeedback(res);
+            }}
             style={{ backgroundColor: '#F8F6FD', borderRadius: '14px', padding: '16px', border: '1.5px solid #E5DFF0', cursor: 'pointer' }}
           >
             <Share2 size={22} color="#F5C400" style={{ marginBottom: '8px' }} />
-            <div style={{ fontSize: '14px', fontWeight: 800, color: '#24153F' }}>Share Live Route</div>
-            <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Instant Link</div>
+            <div style={{ fontSize: '14px', fontWeight: 800, color: '#24153F' }}>{tr('Share Live Trip', settings.language)}</div>
+            <div style={{ fontSize: '11px', color: '#6B5B7D' }}>{GLOBAL_ACTIVE_RIDE?.id ? 'Instant Link' : 'Book Ride First'}</div>
           </div>
         </div>
+
+        {shareFeedback && (
+          <div style={{ padding: '10px 12px', borderRadius: '12px', fontSize: '12px', fontWeight: 700, backgroundColor: shareFeedback.ok ? '#ECFDF5' : '#FEF2F2', border: `1px solid ${shareFeedback.ok ? '#86EFAC' : '#FCA5A5'}`, color: shareFeedback.ok ? '#166534' : '#B91C1C' }}>
+            {shareFeedback.ok ? `${shareFeedback.message} ${shareFeedback.url || ''}` : shareFeedback.error}
+          </div>
+        )}
 
         {/* FG DRIVO Safety Standards Card */}
         <div style={{ backgroundColor: '#F8F6FD', borderRadius: '14px', padding: '16px', border: '1.5px solid #E5DFF0' }}>
@@ -9334,13 +10076,23 @@ export function Screen34Help({ onNavigate }) {
 
 // Screen 35 — Settings
 export function Screen35Settings({ onNavigate }) {
-  const [pushNotifs, setPushNotifs] = useState(true);
-  const [locationHighAccuracy, setLocationHighAccuracy] = useState(true);
-  const [biometrics, setBiometrics] = useState(true);
+  const [settings, saveSettings] = useAppSettings();
+  const pushNotifs = settings.pushNotifications;
+  const locationHighAccuracy = settings.highAccuracyGps;
+  const soundEnabled = settings.soundEnabled;
+  const biometrics = settings.biometrics;
+  const language = settings.language;
   const [legalDoc, setLegalDoc] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [settingSavedMsg, setSettingSavedMsg] = useState('');
+
+  const handleToggleSetting = (patch, notice = 'Preferences saved.') => {
+    saveSettings(patch);
+    setSettingSavedMsg(notice);
+    setTimeout(() => setSettingSavedMsg(''), 2200);
+  };
 
   const clearCustomerLocalState = () => {
     try {
@@ -9381,10 +10133,15 @@ export function Screen35Settings({ onNavigate }) {
         <button onClick={() => onNavigate('s29_profile')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>
-        <span style={{ fontSize: '17px', fontWeight: 800 }}>Settings</span>
+        <span style={{ fontSize: '17px', fontWeight: 800 }}>{tr('Settings', language)}</span>
       </div>
 
       <div style={{ flex: 1, padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        {settingSavedMsg && (
+          <div role="status" style={{ padding: '8px 12px', borderRadius: '10px', backgroundColor: '#ECFDF5', border: '1px solid #86EFAC', color: '#166534', fontSize: '12px', fontWeight: 700 }}>
+            {settingSavedMsg}
+          </div>
+        )}
         <div>
           <div style={{ fontSize: '12px', fontWeight: 800, color: '#5427A8', letterSpacing: '0.8px', marginBottom: '8px' }}>
             PREFERENCES
@@ -9392,26 +10149,88 @@ export function Screen35Settings({ onNavigate }) {
           <div style={{ backgroundColor: '#F8F6FD', borderRadius: '16px', overflow: 'hidden', border: '1.5px solid #E5DFF0' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid #E5DFF0' }}>
               <div>
-                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>Push Notifications</div>
-                <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Trip updates & promotions</div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>{tr('Push Notifications', language)}</div>
+                <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Trip updates & safety alerts</div>
               </div>
-              <input type="checkbox" checked={pushNotifs} onChange={() => setPushNotifs(!pushNotifs)} style={{ width: '18px', height: '18px', accentColor: '#5427A8' }} />
+              <input aria-label="Toggle push notifications" type="checkbox" checked={pushNotifs} onChange={() => handleToggleSetting({ pushNotifications: !pushNotifs }, !pushNotifs ? 'Push banners enabled.' : 'Push banners muted.')} style={{ width: '20px', height: '20px', accentColor: '#5427A8' }} />
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid #E5DFF0' }}>
               <div>
-                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>High Accuracy GPS</div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>{tr('High Accuracy GPS', language)}</div>
                 <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Pinpoint pickup spots</div>
               </div>
-              <input type="checkbox" checked={locationHighAccuracy} onChange={() => setLocationHighAccuracy(!locationHighAccuracy)} style={{ width: '18px', height: '18px', accentColor: '#5427A8' }} />
+              <input
+                aria-label="Toggle high accuracy GPS"
+                type="checkbox"
+                checked={locationHighAccuracy}
+                onChange={() => {
+                  const nextAcc = !locationHighAccuracy;
+                  handleToggleSetting({ highAccuracyGps: nextAcc }, nextAcc ? 'High Accuracy GPS enabled.' : 'Battery-saving GPS mode enabled.');
+                  DeviceLocation.getCurrentPosition({ enableHighAccuracy: nextAcc, timeout: 8000 }).then(async (pos) => {
+                    if (pos && !pos.isFallback) {
+                      const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude).catch(() => '');
+                      applyAutoGpsFix(pos.latitude, pos.longitude, addr, false, { isFallback: false, permission: 'granted', accuracy: pos.accuracy });
+                    }
+                  }).catch(() => {});
+                }}
+                style={{ width: '20px', height: '20px', accentColor: '#5427A8' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid #E5DFF0' }}>
+              <div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>{tr('Sound & Chimes', language)}</div>
+                <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Driver arrival & completion alerts</div>
+              </div>
+              <input
+                aria-label="Toggle sound effects"
+                type="checkbox"
+                checked={soundEnabled}
+                onChange={() => {
+                  const nextSound = !soundEnabled;
+                  handleToggleSetting({ soundEnabled: nextSound }, nextSound ? 'Sound alerts enabled.' : 'Sound alerts muted.');
+                  if (nextSound) setTimeout(() => sounds.playTick(), 40);
+                }}
+                style={{ width: '20px', height: '20px', accentColor: '#5427A8' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid #E5DFF0' }}>
+              <div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>{tr('App Language', language)}</div>
+                <div style={{ fontSize: '11px', color: '#6B5B7D' }}>English / தமிழ்</div>
+              </div>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                {['en', 'ta'].map((langCode) => (
+                  <button
+                    key={langCode}
+                    type="button"
+                    onClick={() => handleToggleSetting({ language: langCode }, langCode === 'ta' ? 'தமிழ் மொழி மாற்றப்பட்டது.' : 'Language switched to English.')}
+                    style={{
+                      minHeight: '34px',
+                      padding: '4px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #D8CDF3',
+                      backgroundColor: language === langCode ? '#5427A8' : '#FFFFFF',
+                      color: language === langCode ? '#F5C400' : '#24153F',
+                      fontWeight: 800,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {langCode === 'en' ? 'EN' : 'தமிழ்'}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px' }}>
               <div>
-                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>FaceID / Biometric Login</div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>{tr('FaceID / Biometric Login', language)}</div>
                 <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Quick device authentication</div>
               </div>
-              <input type="checkbox" checked={biometrics} onChange={() => setBiometrics(!biometrics)} style={{ width: '18px', height: '18px', accentColor: '#5427A8' }} />
+              <input aria-label="Toggle biometric login" type="checkbox" checked={biometrics} onChange={() => handleToggleSetting({ biometrics: !biometrics })} style={{ width: '20px', height: '20px', accentColor: '#5427A8' }} />
             </div>
           </div>
         </div>

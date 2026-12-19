@@ -1,4 +1,5 @@
 // FG DRIVO Core Rides & Dispatch Controller
+import crypto from 'crypto';
 import { db } from '../db.js';
 import { VEHICLE_PRICING, RIDE_STATUSES } from '../config/constants.js';
 import { calculateFare, getAllFareEstimates } from '../services/pricingService.js';
@@ -14,20 +15,28 @@ export class RidesController {
     try {
       let distanceKm = req.query.distanceKm ? parseFloat(req.query.distanceKm) : null;
       let durationMin = req.query.durationMin ? parseInt(req.query.durationMin, 10) : null;
-      const pickup = req.query.pickup || 'Dindigul Railway Junction (Main Entrance)';
-      const destination = req.query.destination || 'Palani Road Bypass, Near Velu Vidyalaya';
+      const pickup = req.query.pickup || 'Pickup Location';
+      const destination = req.query.destination || 'Destination Location';
+      const originLat = parseFloat(req.query.originLat);
+      const originLng = parseFloat(req.query.originLng);
+      const destLat = parseFloat(req.query.destLat);
+      const destLng = parseFloat(req.query.destLng);
 
       let route = null;
-      if (!distanceKm || !durationMin) {
-        let oCoords = { lat: 10.3644, lng: 77.9702 };
-        let dCoords = { lat: 10.3812, lng: 77.9480 };
+      if (!Number.isFinite(distanceKm) || !Number.isFinite(durationMin) || distanceKm <= 0) {
+        const oCoords = Number.isFinite(originLat) && Number.isFinite(originLng)
+          ? { lat: originLat, lng: originLng }
+          : { lat: 10.3644, lng: 77.9702 };
+        const dCoords = Number.isFinite(destLat) && Number.isFinite(destLng)
+          ? { lat: destLat, lng: destLng }
+          : { lat: 10.3812, lng: 77.9480 };
         try {
           route = await RoutesService.getDirections({ origin: oCoords, destination: dCoords });
           distanceKm = route.distanceKm;
           durationMin = route.durationMin;
         } catch (e) {
-          distanceKm = 7.8;
-          durationMin = 22;
+          distanceKm = DispatchAlgorithmService.calculateHaversineDistance(oCoords, dCoords) || 1.2;
+          durationMin = Math.max(4, Math.round(distanceKm * 2.8));
         }
       }
 
@@ -57,6 +66,9 @@ export class RidesController {
       destinationCoords = { lat: 10.2833, lng: 77.9167 },
       riderName,
       riderPhone,
+      idempotencyKey = '',
+      distanceKm: clientDistanceKm,
+      durationMin: clientDurationMin,
     } = req.body;
 
     const currentUser = req.authUser || (await db.getUserFromReq(req));
@@ -64,9 +76,27 @@ export class RidesController {
     const finalRiderPhone = currentUser?.phone || riderPhone || '';
     const userId = currentUser ? currentUser.id : null;
 
+    // Prevent duplicate submissions when client retries with same idempotencyKey
+    if (idempotencyKey && userId) {
+      const existing = db.getAllActiveRides().find(
+        (r) =>
+          r.userId === userId &&
+          r.idempotencyKey === String(idempotencyKey) &&
+          r.status !== RIDE_STATUSES.CANCELLED
+      );
+      if (existing) {
+        return res.json({
+          success: true,
+          deduplicated: true,
+          message: 'Existing ride request returned safely.',
+          ride: existing,
+        });
+      }
+    }
+
     // Calculate real road distance and traffic duration
-    let distanceKm = 7.8;
-    let durationMin = 22;
+    let distanceKm = Number.isFinite(Number(clientDistanceKm)) && Number(clientDistanceKm) > 0 ? Number(clientDistanceKm) : null;
+    let durationMin = Number.isFinite(Number(clientDurationMin)) && Number(clientDurationMin) > 0 ? Math.round(Number(clientDurationMin)) : null;
     let routeInfo = null;
     try {
       if (pickupCoords && destinationCoords) {
@@ -82,10 +112,20 @@ export class RidesController {
     } catch (e) {
       console.warn('[RidesController] Route calculation fallback:', e.message);
     }
+    if (!distanceKm || !durationMin) {
+      distanceKm = Number((DispatchAlgorithmService.calculateHaversineDistance(pickupCoords, destinationCoords) * 1.25).toFixed(2)) || 1.2;
+      durationMin = Math.max(4, Math.round(distanceKm * 2.8));
+    }
 
     const pricing = VEHICLE_PRICING[category] || VEHICLE_PRICING.sedan;
     const fareDetails = calculateFare(category, distanceKm, durationMin);
-    const totalFare = fare ? Number(fare) : fareDetails.total;
+    const totalFare = fare && Number(fare) > 0 ? Math.round(Number(fare)) : fareDetails.total;
+    const consistentBreakdown = {
+      ...fareDetails.breakdown,
+      estimatedTotal: fareDetails.total,
+      negotiatedAdjustment: totalFare !== fareDetails.total ? totalFare - fareDetails.total : 0,
+      total: totalFare,
+    };
 
     const rideId = 'RX-' + Math.floor(10000 + Math.random() * 90000);
 
@@ -105,6 +145,8 @@ export class RidesController {
     const newRide = {
       id: rideId,
       userId,
+      idempotencyKey: idempotencyKey ? String(idempotencyKey).slice(0, 80) : '',
+      shareToken: crypto.randomBytes(12).toString('hex'),
       createdAt: new Date().toISOString(),
       status: RIDE_STATUSES.FINDING_DRIVER,
       category: pricing.name,
@@ -117,7 +159,7 @@ export class RidesController {
       distanceKm,
       durationMin,
       fare: totalFare,
-      fareBreakdown: fareDetails.breakdown,
+      fareBreakdown: consistentBreakdown,
       paymentMethod,
       paymentStatus: 'Pending',
       otp: String(Math.floor(1000 + Math.random() * 9000)),
@@ -389,34 +431,137 @@ export class RidesController {
       throw new ApiError('Authentication required.', 401);
     }
     const { id } = req.params;
-    const rides = db.get('rides') || [];
-    const ride = rides.find((r) => r.id === id && (!r.userId || r.userId === currentUser.id));
+    const activeRide = db.getActiveRide(id);
+    const historyRides = db.get('rides') || [];
+    let ride =
+      (activeRide && (!activeRide.userId || activeRide.userId === currentUser.id) ? activeRide : null) ||
+      historyRides.find((r) => r.id === id && (!r.userId || r.userId === currentUser.id));
+
+    if (!ride && db.isPostgresConnected && db.pgPool) {
+      try {
+        const pgRes = await db.pgPool.query('SELECT * FROM rides WHERE id = $1 AND user_id = $2 LIMIT 1', [id, currentUser.id]);
+        if (pgRes.rows.length > 0) {
+          const row = pgRes.rows[0];
+          ride = {
+            id: row.id,
+            userId: row.user_id,
+            date: new Date(row.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+            pickup: row.pickup_name,
+            destination: row.drop_name,
+            distance: row.distance,
+            duration: row.duration,
+            driver: row.driver_name,
+            vehicle: row.vehicle_info,
+            fare: parseFloat(row.fare),
+            paymentMethod: row.payment_method,
+            paymentStatus: 'Paid',
+          };
+        }
+      } catch (err) {
+        console.warn('PostgreSQL receipt query error:', err.message);
+      }
+    }
 
     if (!ride) {
       throw new ApiError('Trip receipt not found for this account: ' + id, 404);
     }
 
+    const parsedDist = Number(ride.distanceKm || parseFloat(ride.distance)) || 1.2;
+    const parsedDur = Number(ride.durationMin || parseFloat(ride.duration)) || Math.max(4, Math.round(parsedDist * 2.8));
+    const calc = calculateFare(ride.vehicleType || 'sedan', parsedDist, parsedDur);
+    const storedBd = ride.fareBreakdown || calc.breakdown;
+    const tipAmount = Number(ride.tipAmount) || 0;
+    const baseTotal = Number(ride.fare) || storedBd.total || calc.total;
+    const breakdown = {
+      baseFare: Number(storedBd.baseFare ?? calc.breakdown.baseFare),
+      distanceFare: Number(storedBd.distanceFare ?? calc.breakdown.distanceFare),
+      timeFare: Number(storedBd.timeFare ?? calc.breakdown.timeFare),
+      platformFee: Number(storedBd.platformFee ?? calc.breakdown.platformFee),
+      taxes: Number(storedBd.taxes ?? calc.breakdown.taxes),
+      discount: Number(storedBd.discount ?? calc.breakdown.discount),
+      negotiatedAdjustment: Number(storedBd.negotiatedAdjustment || 0),
+      tipAmount,
+      total: Number((baseTotal + tipAmount).toFixed(2)),
+    };
+
     return res.json({
       rideId: ride.id,
       invoiceNo: 'INV-' + ride.id.replace('RX-', '2026-'),
-      date: ride.date,
+      date: ride.date || new Date(ride.createdAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
       pickup: ride.pickup,
       destination: ride.destination,
-      distance: ride.distance,
-      duration: ride.duration,
-      driver: ride.driver,
-      vehicle: ride.vehicle,
-      breakdown: {
-        baseFare: 69.0,
-        distanceFare: 117.0,
-        timeFare: 44.0,
-        platformFee: 15.0,
-        taxes: 18.0,
-        discount: 20.0,
-        total: ride.fare,
-      },
-      paymentMethod: ride.paymentMethod,
+      distance: ride.distance || `${parsedDist} km`,
+      duration: ride.duration || `${parsedDur} mins`,
+      distanceKm: parsedDist,
+      durationMin: parsedDur,
+      driver: typeof ride.driver === 'object' ? ride.driver?.name : ride.driver,
+      vehicle: typeof ride.vehicle === 'object' ? ride.vehicle?.model : ride.vehicle,
+      breakdown,
+      paymentMethod: ride.paymentMethod || 'Cash',
+      paymentStatus: ride.paymentStatus || 'Paid',
+      transactionId: ride.transactionId || '',
       issuedAt: new Date().toISOString(),
+    });
+  }
+
+  static async createShareLink(req, res) {
+    const currentUser = req.authUser || (await db.getUserFromReq(req));
+    if (!currentUser || !currentUser.id) {
+      throw new ApiError('Authentication required.', 401);
+    }
+    const { id } = req.params;
+    const activeRide = db.getActiveRide(id);
+    if (!activeRide || (activeRide.userId && activeRide.userId !== currentUser.id)) {
+      throw new ApiError('Active ride not found for live sharing.', 404);
+    }
+    if (!activeRide.shareToken) {
+      activeRide.shareToken = crypto.randomBytes(12).toString('hex');
+      db.saveActiveRide(activeRide);
+    }
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const shareUrl = `${origin}/track/${encodeURIComponent(activeRide.shareToken)}`;
+    return res.json({
+      success: true,
+      rideId: activeRide.id,
+      shareToken: activeRide.shareToken,
+      shareUrl,
+      apiUrl: `${origin}/api/track/${encodeURIComponent(activeRide.shareToken)}`,
+    });
+  }
+
+  static getSharedTrack(req, res) {
+    const token = String(req.params?.token || '').trim();
+    if (!token || token.length < 12) {
+      throw new ApiError('Invalid tracking token.', 400);
+    }
+    const active = db.getAllActiveRides().find((r) => r.shareToken === token);
+    const hist = !active ? (db.get('rides') || []).find((r) => r.shareToken === token) : null;
+    const ride = active || hist;
+    if (!ride) {
+      throw new ApiError('Live trip link expired or not found.', 404);
+    }
+    const driverFirst = typeof ride.driver === 'object'
+      ? String(ride.driver?.name || 'Driver').split(' ')[0]
+      : String(ride.driver || 'Driver').split(' ')[0];
+    return res.json({
+      success: true,
+      ride: {
+        id: ride.id,
+        status: ride.status,
+        category: ride.category,
+        pickup: ride.pickup,
+        destination: ride.destination,
+        pickupCoords: ride.pickupCoords || null,
+        destinationCoords: ride.destinationCoords || null,
+        distanceKm: ride.distanceKm || parseFloat(ride.distance) || null,
+        durationMin: ride.durationMin || parseFloat(ride.duration) || null,
+        driverFirstName: driverFirst,
+        vehicleModel: ride.driver?.vehicle?.model || ride.vehicle || ride.category,
+        licensePlate: ride.driver?.vehicle?.licensePlate || '',
+        driverCoords: ride.telematics?.driverCoords || null,
+        etaMinutes: ride.telematics?.etaMinutes || null,
+        lastUpdated: ride.telematics?.lastUpdated || ride.createdAt || new Date().toISOString(),
+      },
     });
   }
 

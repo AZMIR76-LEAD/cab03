@@ -13,6 +13,7 @@ router.get('/active', requirePassenger, asyncHandler(RidesController.getActiveRi
 router.post('/advance-simulation', requirePassenger, asyncHandler(RidesController.advanceSimulation));
 router.post('/cancel', requirePassenger, sensitiveActionLimiter, asyncHandler(RidesController.cancelRide));
 router.post('/:id/rate', requirePassenger, asyncHandler(RidesController.rateRide));
+router.post('/:id/share', requirePassenger, asyncHandler(RidesController.createShareLink));
 router.get('/history', requirePassenger, asyncHandler(RidesController.getRideHistory));
 router.get('/algorithm-diagnostics', requirePassenger, asyncHandler(RidesController.getAlgorithmDiagnostics));
 router.get('/:id/receipt', requirePassenger, asyncHandler(RidesController.getReceipt));

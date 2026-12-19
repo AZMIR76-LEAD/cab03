@@ -677,6 +677,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* Royal Reports (#sumv) */
 #sumv{display:none}
 #sumv.show{display:flex}
+@media (max-width:375px){
+  .top-bar{padding-left:10px;padding-right:10px;gap:6px}
+  .top-brand b{font-size:13px}
+  .goal-pill{padding:3px 7px;font-size:10.5px}
+  .duty-pill{padding:4px 8px;font-size:10px}
+  .act-tile{padding:8px 4px;font-size:11px}
+  .act-tile span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .kpi-grid b{font-size:18px}
+  .go-btn{width:76px;height:76px;font-size:12px}
+}
 #sumv .sh{
   flex:none;display:flex;align-items:center;gap:12px;padding:16px;color:var(--w);
   background:linear-gradient(135deg,var(--p-deep),var(--p));border-bottom:3px solid var(--y);
@@ -1233,6 +1243,12 @@ var TA = {
   "Submit Application":"விண்ணப்பத்தைச் சமர்ப்பி",
   "Start Driving":"ஓட்டத் தொடங்கு",
   "Save Section":"விவரத்தைச் சேமி",
+  "My GPS":"என் GPS",
+  "My Docs":"ஆவணங்கள்",
+  "Helpline":"உதவி எண்",
+  "112 SOS":"112 SOS",
+  "Payment method":"பணம் செலுத்தும் முறை",
+  "Delete Partner Account &amp; Data":"கணக்கு &amp; தரவை நீக்கு",
   "Mini":"மினி",
   "Sedan":"செடான்",
   "SUV":"எஸ்யூவி",
@@ -2299,10 +2315,45 @@ $("q-sup").onclick = function(){
   };
 };
 $("q-sos").onclick = function(){
-  if(confirm(t("Send emergency SOS alert to FG DRIVO & 112 nationwide network?"))){
-    api("POST","/api/driver/"+S.ph+"/sos",{lat:S.loc&&S.loc.lat,lng:S.loc&&S.loc.lng},function(){});
-    toast(t("Emergency alert dispatched to 112 nationwide network!"));
+  function drawSosModal(state, msg, alertId){
+    var stHtml = "";
+    if(state==="sending"){
+      stHtml = '<div style="padding:10px;border-radius:12px;background:var(--v-soft);color:var(--p);font-weight:800;font-size:12.5px;margin-bottom:10px">Dispatching SOS alert to FG DRIVO Safety Desk...</div>';
+    } else if(state==="sent"){
+      stHtml = '<div style="padding:10px;border-radius:12px;background:#ECFDF5;border:1px solid #86EFAC;color:#166534;font-weight:800;font-size:12.5px;margin-bottom:10px">SOS Alert Confirmed'+(alertId?' ('+esc(alertId)+')':'')+': '+esc(msg||'Safety Desk alerted.')+'</div>';
+    } else if(state==="error"){
+      stHtml = '<div style="padding:10px;border-radius:12px;background:#FEE2E2;border:1px solid #FCA5A5;color:#991B1B;font-weight:800;font-size:12.5px;margin-bottom:10px">'+esc(msg||'Network unavailable. Safety Desk did not confirm alert — please call 112 directly.')+'</div>';
+    }
+    openModal("Emergency SOS (112)",
+      '<div style="text-align:center;padding:4px 0 8px">'+
+        '<div style="width:52px;height:52px;border-radius:16px;background:var(--red-soft);color:var(--red);display:inline-flex;align-items:center;justify-content:center;margin-bottom:8px">'+svgIcon("sos",26)+'</div>'+
+        '<p style="font-size:12.5px;color:var(--muted);margin:0 0 10px">Alerts FG DRIVO 24x7 Safety Desk with your '+((S.locSource==="gps")?"live GPS":"approximate")+' coordinates.</p>'+
+      '</div>'+
+      stHtml+
+      '<div style="display:flex;flex-direction:column;gap:8px">'+
+        (state!=="sent" ? '<button type="button" class="btn red" id="sos-dispatch"'+(state==="sending"?' disabled':'')+'>'+(state==="sending"?"Sending Alert...":(state==="error"?"Retry Safety Desk Alert":"Send Safety Desk SOS Alert"))+'</button>' : '')+
+        '<a href="tel:112" class="btn" style="text-decoration:none;background:#24153F;color:#F5C400">Call 112 Emergency Now</a>'+
+        '<a href="tel:+914512428800" class="btn soft" style="text-decoration:none">Call 24x7 Partner Helpline</a>'+
+      '</div>'
+    );
+    if($("sos-dispatch")){
+      $("sos-dispatch").onclick = function(){
+        drawSosModal("sending");
+        api("POST","/api/driver/"+encodeURIComponent(S.ph||"unknown")+"/sos",{
+          lat: S.loc&&S.loc.lat,
+          lng: S.loc&&S.loc.lng,
+          rideId: S.rid||null
+        },function(res){
+          if(res && res.success){
+            drawSosModal("sent", res.message || "Safety Desk notified.", res.alertId || (res.alert&&res.alert.id));
+          } else {
+            drawSosModal("error", (res&&res.error) || "Unable to reach Safety Dispatch. Dial 112 directly.");
+          }
+        });
+      };
+    }
   }
+  drawSosModal("idle");
 };
 
 /* ---------- Dispatch Location, Polling & Socket.IO ---------- */
@@ -2332,9 +2383,24 @@ var _gpsWatchId = null;
 var _capGpsWatchId = null;
 var _lastPushAt = 0;
 
+function updateLocBanner(source, note){
+  S.locSource = source;
+  var lb = $("locb");
+  if(!lb) return;
+  if(source === "gps"){
+    lb.className = "hide";
+    lb.innerHTML = "";
+  } else {
+    lb.className = "";
+    lb.style.cssText = "position:absolute;top:10px;left:10px;z-index:800;background:rgba(254,243,199,0.95);color:#92400E;border:1px solid #F59E0B;border-radius:10px;padding:4px 9px;font-size:11px;font-weight:800;max-width:210px";
+    lb.textContent = note || "Approximate zone · Enable GPS";
+  }
+}
+
 function onLivePosition(coords, forceCenter){
   if(!coords || !Number.isFinite(Number(coords.latitude)) || !Number.isFinite(Number(coords.longitude))) return;
   S.loc = { lat: Number(coords.latitude), lng: Number(coords.longitude), heading: Number(coords.heading)||0 };
+  updateLocBanner("gps");
   if(forceCenter) S.pan = 0;
   mapMove();
   var now = Date.now();
@@ -2342,6 +2408,12 @@ function onLivePosition(coords, forceCenter){
     _lastPushAt = now;
     pushLoc();
   }
+}
+
+function onGpsFailure(err){
+  if(S.locSource === "gps") return;
+  var denied = err && (err.code === 1 || /denied/i.test(String(err.message||"")));
+  updateLocBanner("approx", denied ? "GPS permission denied · Approximate zone" : "GPS signal unavailable · Approximate zone");
 }
 
 function startAutoGps(forceCenter){
@@ -2352,10 +2424,11 @@ function startAutoGps(forceCenter){
         return capGeo.getCurrentPosition({enableHighAccuracy:true,timeout:10000});
       }).then(function(pos){
         if(pos && pos.coords) onLivePosition(pos.coords, forceCenter);
-      }).catch(function(){});
+      }).catch(onGpsFailure);
       if(!_capGpsWatchId && capGeo.watchPosition){
-        _capGpsWatchId = capGeo.watchPosition({enableHighAccuracy:true,timeout:10000}, function(pos){
+        _capGpsWatchId = capGeo.watchPosition({enableHighAccuracy:true,timeout:10000}, function(pos, err){
           if(pos && pos.coords) onLivePosition(pos.coords, false);
+          else if(err) onGpsFailure(err);
         });
       }
     }
@@ -2363,12 +2436,14 @@ function startAutoGps(forceCenter){
   if(navigator.geolocation){
     navigator.geolocation.getCurrentPosition(function(p){
       if(p && p.coords) onLivePosition(p.coords, forceCenter);
-    },function(){},{enableHighAccuracy:true,timeout:8000,maximumAge:4000});
+    },onGpsFailure,{enableHighAccuracy:true,timeout:8000,maximumAge:4000});
     if(_gpsWatchId === null){
       _gpsWatchId = navigator.geolocation.watchPosition(function(p){
         if(p && p.coords) onLivePosition(p.coords, false);
-      },function(){},{enableHighAccuracy:true,maximumAge:5000,timeout:12000});
+      },onGpsFailure,{enableHighAccuracy:true,maximumAge:5000,timeout:12000});
     }
+  } else {
+    onGpsFailure({ message: "Geolocation unsupported" });
   }
 }
 startAutoGps(true);
@@ -2910,6 +2985,7 @@ function navGo(isDrop){
 function payUI(){
   var r=S.r||["Pickup","Drop",5,180], fare=Number(r[3])||180, sel="cash", busy=0, paid=0;
   var UV="";
+  var pendingTestOrderId="";
   if($("payv")) $("payv").remove();
   $("app").insertAdjacentHTML("beforeend",'<div id="payv"></div>');
   var PM={cash:[svgIcon("cash",20,"color:#159957"),"Cash","Collect cash from customer"],upi:[svgIcon("upi",20,"color:var(--p)"),"UPI","Customer pays via UPI ID or QR"]};
@@ -2923,44 +2999,81 @@ function payUI(){
       Object.keys(PM).map(function(k){
         return '<div class="po'+(k===sel?' on':'')+'" data-m="'+k+'"><i>'+PM[k][0]+'</i><div><b>'+t(PM[k][1])+'</b><small>'+t(PM[k][2])+'</small></div><u></u></div>';
       }).join("")+'</div>'+
-      (sel==="upi"?'<div class="card" style="margin:6px 16px"><label class="lb" for="upid" style="display:block;font-size:12px;font-weight:800;margin-bottom:6px">Customer UPI ID</label><input class="inp" id="upid" placeholder="name@okaxis" value="'+esc(UV)+'"><div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm"].map(function(s){return '<span data-s="'+s+'">'+s+'</span>'}).join("")+'</div><div class="err-msg" id="perr"></div></div>':"")+
+      (sel==="upi"?'<div class="card" style="margin:6px 16px"><label class="lb" for="upid" style="display:block;font-size:12px;font-weight:800;margin-bottom:6px">Customer UPI ID</label><input class="inp" id="upid" placeholder="name@okaxis" value="'+esc(UV)+'"><div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm"].map(function(s){return '<span data-s="'+s+'">'+s+'</span>'}).join("")+'</div><div class="err-msg" id="perr"></div></div>':'<div class="err-msg" id="perr" style="padding:0 16px"></div>')+
+      (pendingTestOrderId?'<div class="card" style="margin:6px 16px;background:var(--y-soft);border:1.5px solid var(--y)"><b style="font-size:12.5px;color:var(--p-deep);display:block;margin-bottom:6px">Test UPI Settlement ('+esc(pendingTestOrderId)+')</b><div class="btns"><button type="button" class="btn" id="tp-ok" style="min-height:40px;font-size:12px">Confirm UPI Paid</button><button type="button" class="btn soft" id="tp-pend" style="min-height:40px;font-size:12px">Pending</button><button type="button" class="btn red" id="tp-fail" style="min-height:40px;font-size:12px">Failed</button></div></div>':'')+
       '<div style="padding:12px 16px 20px;margin-top:auto"><button type="button" class="btn" id="pgo">'+(sel==="cash"?"CONFIRM CASH":"REQUEST PAYMENT")+' &middot; '+inr(fare)+'</button></div>';
 
-    qa("#payv .po").forEach(function(el){el.onclick=function(){if(!busy){sel=el.dataset.m;draw()}}});
+    qa("#payv .po").forEach(function(el){el.onclick=function(){if(!busy){sel=el.dataset.m;pendingTestOrderId="";draw()}}});
     if($("upid")){
       $("upid").oninput=function(){UV=this.value.trim();$("perr").textContent=""};
       qa("#payv .uc span").forEach(function(sp){sp.onclick=function(){UV=$("upid").value.split("@")[0]+sp.dataset.s;$("upid").value=UV;$("perr").textContent=""}});
     }
+    if($("tp-ok")) $("tp-ok").onclick = function(){ settleRidePay("success", pendingTestOrderId); };
+    if($("tp-pend")) $("tp-pend").onclick = function(){ settleRidePay("pending", pendingTestOrderId); };
+    if($("tp-fail")) $("tp-fail").onclick = function(){ settleRidePay("failed", pendingTestOrderId); };
     $("pgo").onclick = submitPay;
+  }
+
+  function settleRidePay(outcome, orderId){
+    if(busy) return;
+    busy=1; $("pgo").disabled=true; $("pgo").textContent="Verifying Settlement...";
+    api("POST","/api/ride/"+S.rid+"/pay",{
+      ph:S.ph,
+      method:sel,
+      amount:fare,
+      outcome:outcome||"",
+      orderId:orderId||""
+    },function(res){
+      busy=0;
+      if(res && res.ok){
+        pendingTestOrderId="";
+        donePay(res.transactionId||"");
+      } else if(res && res.paymentStatus==="Pending"){
+        $("pgo").disabled=false; $("pgo").textContent="CHECK STATUS \u00B7 "+inr(fare);
+        $("perr").style.color="#B45309";
+        $("perr").textContent = res.message || "Payment is pending confirmation.";
+      } else {
+        $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare);
+        $("perr").style.color="#DC2626";
+        $("perr").textContent = (res&&res.error) || "Payment failed or cancelled. Retry or collect Cash.";
+      }
+    });
   }
 
   function submitPay(){
     if(busy) return;
-    if(sel==="upi" && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(UV)){ $("perr").textContent="Enter valid UPI ID (e.g. name@okaxis)"; return; }
-    if(sel==="cash") return donePay();
-    busy=1; $("pgo").disabled=true; $("pgo").textContent="Processing...";
-    api("POST","/api/ride/"+S.rid+"/pay",{method:sel,amount:fare},function(res){
+    if(!S.rid){ $("perr").textContent="No active trip ID linked."; return; }
+    if(sel==="cash") return settleRidePay("success","");
+    if(!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(UV)){ $("perr").textContent="Enter valid UPI ID (e.g. name@okaxis)"; return; }
+    busy=1; $("pgo").disabled=true; $("pgo").textContent="Creating Order...";
+    api("POST","/api/ride/"+S.rid+"/payment-order",{method:"UPI",amount:fare},function(ord){
       busy=0;
-      if(res && res.ok) donePay();
-      else { $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare); $("perr").textContent="Payment pending. Retry."; }
+      if(ord && ord.ok && ord.mode==="test" && ord.orderId){
+        pendingTestOrderId=ord.orderId;
+        draw();
+      } else if(ord && ord.ok){
+        settleRidePay("", ord.orderId||"");
+      } else {
+        $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare);
+        $("perr").textContent = (ord&&ord.error) || "Unable to initiate online payment.";
+      }
     });
   }
 
-  function donePay(){
+  function donePay(txnId){
     if(paid) return; paid=1;
     ES.trips.push({id:Date.now(),a:r[0],b:r[1],km:r[2],f:fare,m:sel,ts:Date.now(),d:dk()});
     eSave();
     S.earn+=fare; S.n++; S.trip=null;
     H=ES.trips.slice().reverse();
     stats(); hist();
-    if(sel==="cash" && S.rid) api("POST","/api/ride/"+S.rid+"/pay",{ph:S.ph,method:"cash",amount:fare},function(){});
     var pct=Math.min(100,Math.round(S.earn/GOAL*100));
     $("payv").innerHTML =
       '<div style="text-align:center;padding:42px 20px 10px">'+
         '<div style="width:80px;height:80px;border-radius:50%;background:var(--g-soft);color:var(--g);display:flex;align-items:center;justify-content:center;margin:0 auto 12px">'+svgIcon("check",38)+'</div>'+
         '<h2 style="margin:0;color:var(--p)">Payment Settled</h2>'+
         '<div class="pa num" style="margin:8px 0">'+inr(fare)+'</div>'+
-        '<small style="color:var(--muted)">'+t(PM[sel][1])+' &middot; Added to your ledger</small>'+
+        '<small style="color:var(--muted)">'+t(PM[sel][1])+(txnId?' &middot; Ref '+esc(txnId):'')+'</small>'+
       '</div>'+
       '<div class="card" style="margin:14px 16px">'+
         '<div class="row"><b>'+svgIcon("target",15,"margin-right:6px;color:var(--p)")+'Daily Target</b><b class="num">'+inr(S.earn)+' / '+inr(GOAL)+' ('+pct+'%)</b></div>'+

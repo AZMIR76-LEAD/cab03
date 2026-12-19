@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RideXAPI } from './services/api';
 import { DeviceLocation } from './services/deviceLocation';
 import { applyAutoGpsFix } from './screens/mobile/ScreenRegistry';
+import { getAppSettings } from './utils/appSettings';
 import { socketService } from './services/socket';
 import {
   ALL_MOBILE_SCREENS,
@@ -271,6 +272,7 @@ export default function App() {
     registerCustomerPush();
     const unbindPush = socketService.on('push:notification', (payload) => {
       if (!payload || (payload.role && payload.role !== 'passenger' && payload.role !== 'all')) return;
+      if (getAppSettings().pushNotifications === false) return;
       setPushBanner(payload);
       setTimeout(() => setPushBanner(null), 5200);
       try {
@@ -292,15 +294,30 @@ export default function App() {
 
     const runAutoGps = async () => {
       try {
-        await DeviceLocation.requestPermission();
-        const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 });
-        if (!active || !pos || pos.isFallback) return;
+        const granted = await DeviceLocation.requestPermission();
+        const highAcc = getAppSettings().highAccuracyGps !== false;
+        const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 10000 });
+        if (!active || !pos) return;
+        if (pos.isFallback) {
+          applyAutoGpsFix(pos.latitude, pos.longitude, '', false, {
+            isFallback: true,
+            permission: granted ? 'unavailable' : 'denied',
+            reason: granted
+              ? 'GPS unavailable — using approximate zone'
+              : 'Location permission denied — tap to set manually',
+          });
+          return;
+        }
         let shortAddr = '';
         try {
           shortAddr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
         } catch { /* ignore geocode timeout */ }
         if (active) {
-          applyAutoGpsFix(pos.latitude, pos.longitude, shortAddr);
+          applyAutoGpsFix(pos.latitude, pos.longitude, shortAddr, false, {
+            isFallback: false,
+            permission: 'granted',
+            accuracy: pos.accuracy,
+          });
         }
       } catch { /* GPS may still be initializing; watchPosition will pick up */ }
     };

@@ -120,7 +120,9 @@ export const SAVED_LOCATIONS = [
     name: "Home",
     address: "No. 14, Anna Nagar, Round Road Pudhur, Dindigul",
     landmark: "Near Clock Tower",
-    coords: { x: 38, y: 72 },
+    lat: 10.3592,
+    lng: 77.9684,
+    coords: { x: 38, y: 72, lat: 10.3592, lng: 77.9684 },
   },
   {
     id: "work",
@@ -128,7 +130,9 @@ export const SAVED_LOCATIONS = [
     name: "Work",
     address: "Collectorate Complex, Palani Road, Dindigul",
     landmark: "Main Gate 1",
-    coords: { x: 74, y: 32 },
+    lat: 10.3812,
+    lng: 77.9480,
+    coords: { x: 74, y: 32, lat: 10.3812, lng: 77.9480 },
   },
   {
     id: "fav-1",
@@ -136,7 +140,9 @@ export const SAVED_LOCATIONS = [
     name: "Central Bus Stand",
     address: "Trichy Road, Central Bus Stand, Dindigul",
     landmark: "Platform 1 Bay",
-    coords: { x: 55, y: 48 },
+    lat: 10.3686,
+    lng: 77.9745,
+    coords: { x: 55, y: 48, lat: 10.3686, lng: 77.9745 },
   },
   {
     id: "fav-2",
@@ -144,7 +150,9 @@ export const SAVED_LOCATIONS = [
     name: "Dindigul Rock Fort",
     address: "Rock Fort Heritage Zone, Dindigul",
     landmark: "Fort Entrance Arch",
-    coords: { x: 82, y: 15 },
+    lat: 10.3622,
+    lng: 77.9619,
+    coords: { x: 82, y: 15, lat: 10.3622, lng: 77.9619 },
   },
 ];
 
@@ -155,7 +163,9 @@ export const POPULAR_DESTINATIONS = [
     address: "NH 83 Junction, Dindigul",
     distance: "4.2 km",
     duration: "12 min",
-    coords: { x: 28, y: 80 },
+    lat: 10.3775,
+    lng: 77.9462,
+    coords: { x: 28, y: 80, lat: 10.3775, lng: 77.9462 },
   },
   {
     id: "pop-2",
@@ -163,7 +173,9 @@ export const POPULAR_DESTINATIONS = [
     address: "Railway Feeder Road, Dindigul",
     distance: "2.1 km",
     duration: "7 min",
-    coords: { x: 48, y: 52 },
+    lat: 10.3644,
+    lng: 77.9702,
+    coords: { x: 48, y: 52, lat: 10.3644, lng: 77.9702 },
   },
   {
     id: "pop-3",
@@ -171,7 +183,9 @@ export const POPULAR_DESTINATIONS = [
     address: "Sirumalai Ghat Road, Dindigul",
     distance: "14.8 km",
     duration: "32 min",
-    coords: { x: 62, y: 88 },
+    lat: 10.2785,
+    lng: 77.9912,
+    coords: { x: 62, y: 88, lat: 10.2785, lng: 77.9912 },
   },
 ];
 
