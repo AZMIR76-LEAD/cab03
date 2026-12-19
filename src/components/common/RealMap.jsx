@@ -1,10 +1,11 @@
 // FG DRIVO Real World Interactive Map Component
-// Powered by Leaflet & High-Precision Dindigul CartoDB Tiles
+// Powered by Leaflet & Mapbox Streets / Navigation Night + Live Road Traffic Polylines
 
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Navigation, Plus, Minus, Compass, Layers, Crosshair } from 'lucide-react';
+import { Navigation, Plus, Minus, Layers, Crosshair } from 'lucide-react';
+import { getServerBase } from '../../services/api';
 
 // Dindigul Regional Geographic Coordinates
 export const DINDIGUL_GEO = {
@@ -135,6 +136,7 @@ export default function RealMap({
   pickupName = 'Dindigul Junction',
   destName = 'Palani Road Bypass',
   tripState = 'idle',        // idle, arriving, in_progress, completed
+  showRoute = true,
   height = '100%',
   interactive = true,
   onLocationSelect = null,
@@ -142,10 +144,13 @@ export default function RealMap({
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
+  const tileLayerRef = useRef(null);
   const markersRef = useRef({ pickup: null, dest: null, driver: null, nearby: [] });
-  const polylineRef = useRef(null);
+  const routeLayersRef = useRef([]);
 
   const [mapStyle, setMapStyle] = useState('voyager'); // 'voyager' | 'dark'
+  const [routeMeta, setRouteMeta] = useState(null);
+  const mapboxToken = (import.meta.env?.VITE_MAPBOX_ACCESS_TOKEN || '').trim();
 
   // Default coordinate resolutions
   const pickup = pickupCoords || DINDIGUL_GEO.pickupDefault;
@@ -161,17 +166,10 @@ export default function RealMap({
         zoom: 14,
         zoomControl: false,
         attributionControl: false,
+        dragging: interactive,
+        touchZoom: interactive,
+        scrollWheelZoom: interactive,
       });
-
-      // CartoDB Voyager Real Tiles (Ultra clean, Google Maps style aesthetic)
-      const tileUrl = mapStyle === 'dark'
-        ? 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png'
-        : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-
-      L.tileLayer(tileUrl, {
-        maxZoom: 19,
-        subdomains: 'abcd',
-      }).addTo(map);
 
       mapInstanceRef.current = map;
 
@@ -191,31 +189,54 @@ export default function RealMap({
     };
   }, []);
 
-  // 2. Tile style updater
+  // 2. Tile style updater (Mapbox Streets / Navigation Night with CartoDB fallback)
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    map.eachLayer((layer) => {
-      if (layer instanceof L.TileLayer) {
-        map.removeLayer(layer);
+    const mountTileLayer = (useFallback = false) => {
+      if (tileLayerRef.current) {
+        map.removeLayer(tileLayerRef.current);
+        tileLayerRef.current = null;
       }
-    });
+      let errors = 0;
+      const useMapbox = !useFallback && mapboxToken.startsWith('pk.');
+      const styleId = mapStyle === 'dark' ? 'navigation-night-v1' : 'streets-v12';
+      const tileUrl = useMapbox
+        ? `https://api.mapbox.com/styles/v1/mapbox/${styleId}/tiles/256/{z}/{x}/{y}@2x?access_token=${encodeURIComponent(mapboxToken)}`
+        : mapStyle === 'dark'
+          ? 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png'
+          : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 
-    const tileUrl = mapStyle === 'dark'
-      ? 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png'
-      : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+      const layer = L.tileLayer(tileUrl, {
+        maxZoom: 19,
+        tileSize: 256,
+        ...(useMapbox ? {} : { subdomains: 'abcd' }),
+      }).addTo(map);
 
-    L.tileLayer(tileUrl, {
-      maxZoom: 19,
-      subdomains: 'abcd',
-    }).addTo(map);
-  }, [mapStyle]);
+      if (useMapbox) {
+        layer.on('tileerror', () => {
+          errors += 1;
+          if (errors >= 3) mountTileLayer(true);
+        });
+      }
+      tileLayerRef.current = layer;
+    };
 
-  // 3. Update Markers & Route
+    mountTileLayer(false);
+  }, [mapStyle, mapboxToken]);
+
+  // 3. Update Markers & Live Mapbox Road Traffic Route
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
+
+    const clearRouteLayers = () => {
+      routeLayersRef.current.forEach((l) => {
+        try { map.removeLayer(l); } catch {}
+      });
+      routeLayersRef.current = [];
+    };
 
     // A. Pickup Marker
     if (markersRef.current.pickup) map.removeLayer(markersRef.current.pickup);
@@ -225,38 +246,22 @@ export default function RealMap({
 
     // B. Destination Marker
     if (markersRef.current.dest) map.removeLayer(markersRef.current.dest);
-    markersRef.current.dest = L.marker(destination, {
-      icon: createPinIcon('dest', destName),
-    }).addTo(map);
-
-    // C. Route Polyline
-    if (polylineRef.current) map.removeLayer(polylineRef.current);
-    const routePoints = [
-      pickup,
-      // Realistic intermediate waypoint through Dindigul Clock Tower Circle
-      [(pickup[0] + destination[0]) / 2 + 0.003, (pickup[1] + destination[1]) / 2 - 0.004],
-      destination,
-    ];
-
-    polylineRef.current = L.polyline(routePoints, {
-      color: '#4F46E5',
-      weight: 5,
-      opacity: 0.85,
-      smoothFactor: 1,
-      lineCap: 'round',
-      lineJoin: 'round',
-      dashArray: tripState === 'in_progress' ? null : '8, 8',
-    }).addTo(map);
+    if (showRoute) {
+      markersRef.current.dest = L.marker(destination, {
+        icon: createPinIcon('dest', destName),
+      }).addTo(map);
+    }
 
     // D. Moving Captain Driver Marker
     if (markersRef.current.driver) map.removeLayer(markersRef.current.driver);
 
+    const midPt = [(pickup[0] + destination[0]) / 2 + 0.002, (pickup[1] + destination[1]) / 2 - 0.002];
     let currentDriverPos = driverCoords;
     if (!currentDriverPos) {
       if (tripState === 'arriving') {
         currentDriverPos = [pickup[0] + 0.006, pickup[1] - 0.005, 135];
       } else if (tripState === 'in_progress') {
-        currentDriverPos = [routePoints[1][0], routePoints[1][1], 80];
+        currentDriverPos = [midPt[0], midPt[1], 80];
       } else if (tripState === 'arrived') {
         currentDriverPos = [pickup[0] + 0.0003, pickup[1] + 0.0002, 90];
       } else {
@@ -279,10 +284,67 @@ export default function RealMap({
       markersRef.current.nearby.push(nm);
     });
 
-    // Fit bounds smoothly
-    const bounds = L.latLngBounds([pickup, destination, [currentDriverPos[0], currentDriverPos[1]]]);
-    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
-  }, [pickupCoords, destinationCoords, driverCoords, tripState, pickupName, destName]);
+    // C. Real Road Directions & Traffic Polyline
+    clearRouteLayers();
+    let cancelled = false;
+    if (showRoute) {
+      const previewLine = L.polyline([pickup, midPt, destination], {
+        color: '#5427A8',
+        weight: 4,
+        opacity: 0.65,
+        dashArray: '8, 8',
+      }).addTo(map);
+      routeLayersRef.current.push(previewLine);
+
+      fetch(
+        `${getServerBase()}/api/routes/directions?origin=${pickup[0]},${pickup[1]}&destination=${destination[0]},${destination[1]}`
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (cancelled || !data?.route || !mapInstanceRef.current) return;
+          const rt = data.route;
+          setRouteMeta({
+            distanceKm: rt.distanceKm,
+            durationMin: rt.durationMin,
+            summary: rt.summary,
+            provider: rt.provider,
+          });
+          clearRouteLayers();
+
+          if (Array.isArray(rt.trafficSegments) && rt.trafficSegments.length) {
+            rt.trafficSegments.forEach((seg) => {
+              if (!seg.points || seg.points.length < 2) return;
+              const latLngs = seg.points.map((pt) => [pt.lat, pt.lng]);
+              const casing = L.polyline(latLngs, { color: '#1E1236', weight: 8, opacity: 0.85, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+              const line = L.polyline(latLngs, { color: seg.color || '#10B981', weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+              routeLayersRef.current.push(casing, line);
+            });
+          } else if (Array.isArray(rt.coordinates) && rt.coordinates.length > 1) {
+            const latLngs = rt.coordinates.map((pt) => [pt.lat, pt.lng]);
+            const line = L.polyline(latLngs, { color: '#10B981', weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            routeLayersRef.current.push(line);
+          }
+
+          const allPts = [pickup, destination, [currentDriverPos[0], currentDriverPos[1]]];
+          if (Array.isArray(rt.coordinates) && rt.coordinates.length > 1) {
+            allPts.push([rt.coordinates[0].lat, rt.coordinates[0].lng]);
+            allPts.push([rt.coordinates[Math.floor(rt.coordinates.length / 2)].lat, rt.coordinates[Math.floor(rt.coordinates.length / 2)].lng]);
+          }
+          map.fitBounds(L.latLngBounds(allPts), { padding: [44, 44], maxZoom: 16 });
+        })
+        .catch(() => {});
+
+      const bounds = L.latLngBounds([pickup, destination, [currentDriverPos[0], currentDriverPos[1]]]);
+      map.fitBounds(bounds, { padding: [44, 44], maxZoom: 16 });
+    } else {
+      setRouteMeta(null);
+      map.setView(pickup, 15);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pickupCoords?.[0], pickupCoords?.[1], destinationCoords?.[0], destinationCoords?.[1], driverCoords, tripState, pickupName, destName, showRoute]);
 
   const handleZoomIn = () => mapInstanceRef.current && mapInstanceRef.current.zoomIn();
   const handleZoomOut = () => mapInstanceRef.current && mapInstanceRef.current.zoomOut();
@@ -401,7 +463,9 @@ export default function RealMap({
         }}
       >
         <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10B981', display: 'inline-block', boxShadow: '0 0 6px #10B981' }} />
-        <span style={{ fontSize: '11px', fontWeight: 600, color: '#1E293B' }}>Dindigul Live GPS</span>
+        <span style={{ fontSize: '11px', fontWeight: 700, color: '#1E293B' }}>
+          {routeMeta ? `${routeMeta.durationMin} min · ${routeMeta.distanceKm} km` : (mapboxToken.startsWith('pk.') ? 'Mapbox Live' : 'Dindigul Live GPS')}
+        </span>
       </div>
     </div>
   );

@@ -51,6 +51,9 @@ router.get('/config', (req, res) => {
     emergencyHotline: '112',
     supportHotline: SUPPORT_INFO.hotline,
     supportTel: SUPPORT_INFO.tel,
+    mapboxToken: ((process.env.VITE_MAPBOX_ACCESS_TOKEN || process.env.MAPBOX_ACCESS_TOKEN || '').trim().startsWith('pk.')
+      ? (process.env.VITE_MAPBOX_ACCESS_TOKEN || process.env.MAPBOX_ACCESS_TOKEN || '').trim()
+      : null),
   };
 
   res.setHeader('Cache-Control', 'public, max-age=300');

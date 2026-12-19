@@ -3,6 +3,7 @@
 
 import { Geolocation } from '@capacitor/geolocation';
 import { Capacitor } from '@capacitor/core';
+import { getServerBase } from './api';
 
 // Default fallback coordinate (Dindigul central hub, Tamil Nadu TN 57)
 export const DEFAULT_FALLBACK_LOCATION = {
@@ -167,7 +168,18 @@ export const DeviceLocation = {
       }
     }
 
-    // 2. OpenStreetMap Nominatim reverse geocode fallback
+    // 2. Backend Mapbox / Nominatim reverse geocode proxy
+    try {
+      const proxyRes = await fetch(`${getServerBase()}/api/routes/reverse-geocode?lat=${latitude}&lng=${longitude}`);
+      if (proxyRes.ok) {
+        const proxyData = await proxyRes.json();
+        if (proxyData?.address) return proxyData.address;
+      }
+    } catch {
+      // fall through
+    }
+
+    // 3. Direct OpenStreetMap Nominatim fallback
     try {
       const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`;
       const res = await fetch(url, {

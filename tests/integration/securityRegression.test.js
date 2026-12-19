@@ -31,6 +31,7 @@ import {
 import { encryptBackupPayload, decryptBackupPayload } from '../../server/scripts/backupPostgres.js';
 import { verifyRazorpaySignature } from '../../server/controllers/walletController.js';
 import { SMSService } from '../../server/services/smsService.js';
+import { RoutesService } from '../../server/services/routesService.js';
 import crypto from 'crypto';
 
 describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits & Socket Isolation', () => {
@@ -773,5 +774,23 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
       if (origSmsProv !== undefined) process.env.SMS_GATEWAY_PROVIDER = origSmsProv;
       else delete process.env.SMS_GATEWAY_PROVIDER;
     }
+
+    // 7. Mapbox traffic segments mapping & routes search/reverse-geocode validation
+    const sampleCoords = [
+      { lat: 10.3644, lng: 77.9702 },
+      { lat: 10.368, lng: 77.965 },
+      { lat: 10.374, lng: 77.958 },
+      { lat: 10.3812, lng: 77.948 },
+    ];
+    const mbSegs = RoutesService.buildMapboxTrafficSegments(sampleCoords, ['low', 'moderate', 'severe']);
+    assert.ok(mbSegs.length === 3);
+    assert.equal(mbSegs[0].color, '#10B981');
+    assert.equal(mbSegs[1].color, '#F59E0B');
+    assert.equal(mbSegs[2].color, '#EF4444');
+
+    const badRevGeo = await fetch(`${baseUrl}/api/routes/reverse-geocode?lat=999&lng=77.9`);
+    assert.equal(badRevGeo.status, 400);
+    const badSearch = await fetch(`${baseUrl}/api/routes/search?q=dindigul&lat=999&lng=77.9`);
+    assert.equal(badSearch.status, 400);
   });
 });

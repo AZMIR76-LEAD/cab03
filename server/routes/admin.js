@@ -108,9 +108,11 @@ router.get('/health', (req, res) => {
     },
     integrations: {
       driverKycStorage: db.isPostgresConnected ? 'PostgreSQL (driver_registrations)' : 'Local Atomic JSON Store',
-      routingMode: (process.env.GOOGLE_MAPS_SERVER_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY)
+      routingMode: process.env.GOOGLE_MAPS_SERVER_API_KEY
         ? 'google_routes_api_v2'
-        : 'osrm_live_with_network_fallback',
+        : (process.env.MAPBOX_ACCESS_TOKEN || process.env.VITE_MAPBOX_ACCESS_TOKEN)
+          ? 'mapbox_driving_traffic'
+          : (process.env.VITE_GOOGLE_MAPS_API_KEY ? 'google_routes_api_v2' : 'osrm_live_with_network_fallback'),
       smsProvider: (process.env.SMS_GATEWAY_PROVIDER || 'mock').toLowerCase(),
       smsLiveConfigured: Boolean(process.env.SMS_API_KEY),
       pushNotifications: PushService.getStatus(),

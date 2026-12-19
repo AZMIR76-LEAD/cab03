@@ -53,6 +53,10 @@ const DINDIGUL_ROAD_NODES = [
 ];
 
 export class RoutesService {
+  static getMapboxToken() {
+    return (process.env.MAPBOX_ACCESS_TOKEN || process.env.VITE_MAPBOX_ACCESS_TOKEN || '').trim();
+  }
+
   /**
    * Compute driving route with real road turns, traffic density, and maneuvers
    */
@@ -72,26 +76,57 @@ export class RoutesService {
       throw new Error('Invalid route coordinates');
     }
 
-    const activeKey =
-      process.env.GOOGLE_MAPS_SERVER_API_KEY ||
-      process.env.VITE_GOOGLE_MAPS_API_KEY ||
-      process.env.GOOGLE_MAPS_API_KEY ||
-      '';
+    const googleServerKey = (process.env.GOOGLE_MAPS_SERVER_API_KEY || '').trim();
+    const mapboxToken = this.getMapboxToken();
+    const fallbackGoogleKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim();
 
-    if (activeKey && activeKey.trim() !== '') {
+    if (googleServerKey) {
       try {
         const liveRoute = await this.fetchGoogleRoutesApi({
           origin: { lat: oLat, lng: oLng },
           destination: { lat: dLat, lng: dLng },
           travelMode,
           routingPreference,
-          apiKey: activeKey.trim(),
+          apiKey: googleServerKey,
         });
         if (liveRoute && liveRoute.coordinates && liveRoute.coordinates.length > 1) {
           return liveRoute;
         }
       } catch (err) {
-        console.warn('[RoutesService] Live Google Routes API call failed, trying OSRM fallback:', err.message);
+        console.warn('[RoutesService] Live Google Routes API call failed, trying next provider:', err.message);
+      }
+    }
+
+    if (mapboxToken) {
+      try {
+        const mbRoute = await this.fetchMapboxDirections({
+          origin: { lat: oLat, lng: oLng },
+          destination: { lat: dLat, lng: dLng },
+          travelMode,
+          apiKey: mapboxToken,
+        });
+        if (mbRoute && mbRoute.coordinates && mbRoute.coordinates.length > 1) {
+          return mbRoute;
+        }
+      } catch (err) {
+        console.warn('[RoutesService] Live Mapbox Directions failed, trying fallback:', err.message);
+      }
+    }
+
+    if (fallbackGoogleKey) {
+      try {
+        const liveRoute = await this.fetchGoogleRoutesApi({
+          origin: { lat: oLat, lng: oLng },
+          destination: { lat: dLat, lng: dLng },
+          travelMode,
+          routingPreference,
+          apiKey: fallbackGoogleKey,
+        });
+        if (liveRoute && liveRoute.coordinates && liveRoute.coordinates.length > 1) {
+          return liveRoute;
+        }
+      } catch (err) {
+        console.warn('[RoutesService] Fallback Google Routes call failed, trying OSRM:', err.message);
       }
     }
 
@@ -154,6 +189,157 @@ export class RoutesService {
       trafficSegments,
       steps: steps.length ? steps : this.generateStepsForCoordinates(coordinates),
     };
+  }
+
+  /**
+   * Mapbox Directions API v5 (driving-traffic with live congestion & turn maneuvers)
+   */
+  static async fetchMapboxDirections({ origin, destination, travelMode = 'DRIVE', apiKey }) {
+    const profile = travelMode === 'TWO_WHEELER' ? 'driving' : 'driving-traffic';
+    const url =
+      `https://api.mapbox.com/directions/v5/mapbox/${profile}/` +
+      `${origin.lng},${origin.lat};${destination.lng},${destination.lat}` +
+      `?geometries=polyline&overview=full&steps=true&annotations=congestion&access_token=${encodeURIComponent(apiKey)}`;
+
+    const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Mapbox HTTP ${res.status}: ${errText}`);
+    }
+    const data = await res.json();
+    const route = data?.routes?.[0];
+    if (!route || !route.geometry) throw new Error('No Mapbox geometry returned');
+
+    const coordinates = decodePolyline(route.geometry);
+    const distanceKm = parseFloat(((route.distance || 0) / 1000).toFixed(2));
+    const durationMin = Math.max(1, Math.round((route.duration || 0) / 60));
+
+    const steps = [];
+    const congestionSamples = [];
+    (route.legs || []).forEach((leg) => {
+      if (Array.isArray(leg.annotation?.congestion)) {
+        congestionSamples.push(...leg.annotation.congestion);
+      }
+      (leg.steps || []).forEach((st) => {
+        steps.push({
+          instruction: st.maneuver?.instruction || (st.name ? `Continue on ${st.name}` : 'Continue straight'),
+          maneuver: String(st.maneuver?.type || 'CONTINUE').toUpperCase(),
+          distanceKm: parseFloat(((st.distance || 0) / 1000).toFixed(2)),
+          durationMin: Math.max(1, Math.round((st.duration || 0) / 60)),
+          startLocation: st.maneuver?.location ? { lat: st.maneuver.location[1], lng: st.maneuver.location[0] } : null,
+        });
+      });
+    });
+
+    const trafficSegments = this.buildMapboxTrafficSegments(coordinates, congestionSamples);
+    return {
+      provider: 'mapbox_driving_traffic',
+      summary: route.legs?.[0]?.summary || 'Live traffic route via Mapbox',
+      distanceKm,
+      durationMin,
+      encodedPolyline: route.geometry,
+      coordinates,
+      trafficSegments,
+      steps: steps.length ? steps : this.generateStepsForCoordinates(coordinates),
+    };
+  }
+
+  static buildMapboxTrafficSegments(coordinates, congestionSamples = []) {
+    if (!coordinates || coordinates.length < 2) return [];
+    if (!congestionSamples.length) return this.buildTrafficSegments(coordinates, []);
+
+    const mapLevel = (lvl) => {
+      if (lvl === 'heavy' || lvl === 'severe') return { speed: 'traffic_jam', color: '#EF4444', label: 'Heavy traffic' };
+      if (lvl === 'moderate') return { speed: 'slow', color: '#F59E0B', label: 'Moderate traffic' };
+      return { speed: 'normal', color: '#10B981', label: 'Free flow' };
+    };
+
+    const segments = [];
+    const totalEdges = coordinates.length - 1;
+    let curMeta = mapLevel(congestionSamples[0]);
+    let segStart = 0;
+
+    for (let i = 1; i < totalEdges; i++) {
+      const sampleIdx = Math.min(
+        congestionSamples.length - 1,
+        Math.floor((i / totalEdges) * congestionSamples.length)
+      );
+      const nextMeta = mapLevel(congestionSamples[sampleIdx]);
+      if (nextMeta.speed !== curMeta.speed) {
+        segments.push({ ...curMeta, points: coordinates.slice(segStart, i + 1) });
+        segStart = i;
+        curMeta = nextMeta;
+      }
+    }
+    segments.push({ ...curMeta, points: coordinates.slice(segStart) });
+    return segments.filter((s) => s.points && s.points.length >= 2);
+  }
+
+  static async searchPlaces({ query, lat = 10.3673, lng = 77.9803, limit = 6 }) {
+    const cleanQ = String(query || '').trim();
+    if (cleanQ.length < 2) return [];
+
+    const mapboxToken = this.getMapboxToken();
+    if (mapboxToken) {
+      try {
+        const url =
+          `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(cleanQ)}.json` +
+          `?country=IN&proximity=${lng},${lat}&limit=${limit}&language=en&access_token=${encodeURIComponent(mapboxToken)}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.features)) {
+            return data.features.map((f) => ({
+              id: f.id,
+              name: f.text || (f.place_name || '').split(',')[0],
+              address: f.place_name || f.text || cleanQ,
+              lat: f.center?.[1],
+              lng: f.center?.[0],
+              provider: 'mapbox',
+            })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+          }
+        }
+      } catch (err) {
+        console.warn('[RoutesService] Mapbox place search fallback:', err.message);
+      }
+    }
+    return [];
+  }
+
+  static async reverseGeocode({ lat, lng }) {
+    const mapboxToken = this.getMapboxToken();
+    if (mapboxToken) {
+      try {
+        const url =
+          `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json` +
+          `?limit=1&language=en&access_token=${encodeURIComponent(mapboxToken)}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+        if (res.ok) {
+          const data = await res.json();
+          const first = data?.features?.[0];
+          if (first?.place_name) {
+            return { address: first.place_name, provider: 'mapbox' };
+          }
+        }
+      } catch (err) {
+        console.warn('[RoutesService] Mapbox reverse geocode fallback:', err.message);
+      }
+    }
+
+    try {
+      const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
+      const res = await fetch(nomUrl, {
+        headers: { 'User-Agent': 'FGDrivo-Mobility/2.0' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.display_name) return { address: data.display_name, provider: 'nominatim' };
+      }
+    } catch {
+      // ignore
+    }
+    return { address: `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`, provider: 'coords' };
   }
 
   /**

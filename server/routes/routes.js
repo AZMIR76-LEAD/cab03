@@ -69,5 +69,37 @@ router.post('/directions', async (req, res, next) => {
   }
 });
 
+router.get('/search', async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim().slice(0, 160);
+    if (q.length < 2) {
+      return res.json({ success: true, places: [] });
+    }
+    const lat = req.query.lat !== undefined ? parseFloat(req.query.lat) : 10.3673;
+    const lng = req.query.lng !== undefined ? parseFloat(req.query.lng) : 77.9803;
+    if (!isValidLatLng(lat, lng)) {
+      return res.status(400).json({ error: 'Invalid proximity coordinates' });
+    }
+    const places = await RoutesService.searchPlaces({ query: q, lat, lng });
+    return res.json({ success: true, places });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/reverse-geocode', async (req, res, next) => {
+  try {
+    const lat = parseFloat(req.query.lat);
+    const lng = parseFloat(req.query.lng);
+    if (!isValidLatLng(lat, lng)) {
+      return res.status(400).json({ error: 'Valid lat and lng query parameters are required' });
+    }
+    const result = await RoutesService.reverseGeocode({ lat, lng });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
 

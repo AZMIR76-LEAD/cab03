@@ -1,12 +1,13 @@
-// Source: Google Maps Platform
-// FG DRIVO Pure Google Maps Engine
+// FG DRIVO Smart Map Canvas
+// Uses Mapbox-powered RealMap by default, or GoogleMapCanvas when an explicit Google Maps API key is configured
 
 import React from 'react';
 import GoogleMapCanvas from './GoogleMapCanvas';
+import RealMap from './RealMap';
 
 export default function MapCanvas({
   pickup = { name: 'Dindigul Junction', lat: 10.3644, lng: 77.9702, x: 38, y: 70 },
-  destination = { name: 'Palani Road, Dindigul', lat: 10.3686, lng: 77.9745, x: 72, y: 32 },
+  destination = { name: 'Palani Road, Dindigul', lat: 10.3812, lng: 77.9480, x: 72, y: 32 },
   driverPosition = null,
   showRoute = true,
   tripState = 'idle',
@@ -26,14 +27,19 @@ export default function MapCanvas({
 
   let driverCoords = null;
   if (driverPosition && driverPosition.lat && driverPosition.lng) {
-    driverCoords = driverPosition;
+    driverCoords = [driverPosition.lat, driverPosition.lng, driverPosition.heading || 45];
   } else if (driverPosition && typeof driverPosition.x === 'number') {
-    driverCoords = {
-      lat: 10.3644 + (driverPosition.y - 70) * -0.0005,
-      lng: 77.9702 + (driverPosition.x - 38) * 0.0005,
-      heading: driverPosition.angle || 45,
-    };
+    driverCoords = [
+      10.3644 + (driverPosition.y - 70) * -0.0005,
+      77.9702 + (driverPosition.x - 38) * 0.0005,
+      driverPosition.angle || 45,
+    ];
   }
+
+  const hasGoogleKey = Boolean(
+    (typeof window !== 'undefined' && localStorage.getItem('fg_gmaps_api_key')) ||
+      (import.meta.env?.VITE_GOOGLE_MAPS_API_KEY || '').trim()
+  );
 
   return (
     <div
@@ -41,15 +47,29 @@ export default function MapCanvas({
       style={{ height, minHeight: '220px', position: 'relative', cursor: onMapClick ? 'pointer' : 'default' }}
       onClick={onMapClick}
     >
-      <GoogleMapCanvas
-        pickupCoords={[pickupLat, pickupLng]}
-        destinationCoords={[destLat, destLng]}
-        driverCoords={driverCoords}
-        pickupName={pickup?.name || 'Dindigul Junction'}
-        destName={destination?.name || 'Palani Road, Dindigul'}
-        tripState={tripState}
-        height="100%"
-      />
+      {hasGoogleKey ? (
+        <GoogleMapCanvas
+          pickupCoords={[pickupLat, pickupLng]}
+          destinationCoords={[destLat, destLng]}
+          driverCoords={driverCoords}
+          pickupName={pickup?.name || 'Dindigul Junction'}
+          destName={destination?.name || 'Palani Road, Dindigul'}
+          tripState={tripState}
+          height="100%"
+        />
+      ) : (
+        <RealMap
+          pickupCoords={[pickupLat, pickupLng]}
+          destinationCoords={[destLat, destLng]}
+          driverCoords={driverCoords}
+          pickupName={pickup?.name || 'Dindigul Junction'}
+          destName={destination?.name || 'Palani Road, Dindigul'}
+          tripState={tripState}
+          showRoute={showRoute}
+          interactive={interactive}
+          height="100%"
+        />
+      )}
       {onMapClick && (
         <div
           style={{ position: 'absolute', inset: 0, zIndex: 15, cursor: 'pointer' }}

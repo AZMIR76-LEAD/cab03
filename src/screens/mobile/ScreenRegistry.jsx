@@ -33,6 +33,7 @@ export let GLOBAL_PICKUP_LOCATION = '';
 export let GLOBAL_PICKUP_COORDS = [10.3644, 77.9702];
 export let GLOBAL_USER_GPS_COORDS = null;
 export let GLOBAL_DESTINATION_LOCATION = '';
+export let GLOBAL_DESTINATION_COORDS = null;
 export let GLOBAL_PAYMENT_RETURN_SCREEN = 's13_fare_estimate';
 export let GLOBAL_USER_PHONE = '';
 export let GLOBAL_USER_NAME = '';
@@ -3671,8 +3672,34 @@ export function Screen08Pickup({ onNavigate }) {
 // Screen 09 — Destination Search
 export function Screen09DestinationSearch({ onNavigate }) {
   const [dest, setDest] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
   const pickupLocation = GLOBAL_PICKUP_LOCATION || 'Dindigul Junction';
+
+  useEffect(() => {
+    const q = dest.trim();
+    if (q.length < 3) {
+      setSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const pLat = GLOBAL_PICKUP_COORDS?.[0] || 10.3673;
+      const pLng = GLOBAL_PICKUP_COORDS?.[1] || 77.9803;
+      fetch(`${getServerBase()}/api/routes/search?q=${encodeURIComponent(q)}&lat=${pLat}&lng=${pLng}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!cancelled && Array.isArray(data?.places)) {
+            setSearchResults(data.places);
+          }
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [dest]);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
@@ -3763,6 +3790,35 @@ export function Screen09DestinationSearch({ onNavigate }) {
 
       {/* Recent & Saved Locations List */}
       <div style={{ flex: 1, padding: '14px 20px', overflowY: 'auto' }}>
+        {searchResults.length > 0 && (
+          <div style={{ marginBottom: '18px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 800, color: '#5427A8', letterSpacing: '0.8px', marginBottom: '10px' }}>
+              SEARCH RESULTS
+            </div>
+            {searchResults.map((place) => (
+              <div
+                key={place.id}
+                onClick={() => {
+                  GLOBAL_DESTINATION_LOCATION = place.name;
+                  if (Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
+                    GLOBAL_DESTINATION_COORDS = [place.lat, place.lng];
+                  }
+                  onNavigate('s10_choose_ride');
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '11px 0', borderBottom: '1px solid #F0EAF8', cursor: 'pointer' }}
+              >
+                <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#FFF7D1', border: '1px solid #F5C400', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5427A8' }}>
+                  <MapPin size={17} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: '#24153F' }}>{place.name}</div>
+                  <div style={{ fontSize: '12px', color: '#6B5B7D', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{place.address}</div>
+                </div>
+                <ChevronRight size={16} color="#8A7A9E" />
+              </div>
+            ))}
+          </div>
+        )}
         <div style={{ fontSize: '11px', fontWeight: 800, color: '#5427A8', letterSpacing: '0.8px', marginBottom: '12px' }}>
           SAVED PLACES
         </div>

@@ -2131,19 +2131,37 @@ function mapLib(cb){
   document.head.appendChild(sc);
 }
 
-var SAT=null, LAB=null, isSat=0;
+var SAT=null, LAB=null, isSat=0, BASE=null;
+function getMbTok(){
+  if(S && S.mapboxToken && S.mapboxToken.indexOf("pk.")===0) return S.mapboxToken;
+  try{ var c=localStorage.getItem("fg_mapbox_tok")||""; return c.indexOf("pk.")===0 ? c : ""; }catch(e){ return ""; }
+}
 function mkBase(M, attr){
-  var P=[
+  var tok=getMbTok();
+  var P=[];
+  if(tok){
+    P.push(["https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token="+encodeURIComponent(tok),19,"&copy; Mapbox &copy; OpenStreetMap"]);
+  }
+  P.push(
     ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",17,"Tiles &copy; Esri"],
     ["https://tile.openstreetmap.org/{z}/{x}/{y}.png",19,"&copy; OpenStreetMap"]
-  ], i=0, cur=null, er=0;
+  );
+  var i=0, cur=null, er=0;
   function use(){
     if(cur) M.removeLayer(cur);
     er=0;
-    cur = LF.tileLayer(P[i][0],{maxNativeZoom:P[i][1],maxZoom:19,attribution:attr?P[i][2]:""}).addTo(M);
+    cur = LF.tileLayer(P[i][0],{maxNativeZoom:P[i][1],maxZoom:19,tileSize:256,attribution:attr?P[i][2]:""}).addTo(M);
+    BASE = cur;
     cur.on("tileerror",function(){if(++er>=3 && i<P.length-1){i++;use();}});
   }
   use();
+}
+function makeSatLayer(){
+  var tok=getMbTok();
+  if(tok){
+    return LF.tileLayer("https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token="+encodeURIComponent(tok),{maxZoom:19,tileSize:256});
+  }
+  return LF.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
 }
 function mapInit(){
   if(MP || !$("rmap")) return;
@@ -2153,7 +2171,7 @@ function mapInit(){
     MP = LF.map("rmap",{zoomControl:false}).setView(c,14);
     mkBase(MP,1);
     MK = LF.marker(c,{icon:LF.divIcon({className:"",html:'<div class="me"><i class="ar"></i></div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(MP);
-    SAT = LF.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
+    SAT = makeSatLayer();
     LAB = LF.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
     setTimeout(function(){MP.invalidateSize();mapMove();if(S.on)hot(1)},220);
   });
@@ -2181,8 +2199,9 @@ $("mx").onclick = function(){
 $("mlay").onclick = function(){
   if(!MP || !SAT) return;
   isSat=!isSat;
-  if(isSat){SAT.addTo(MP);LAB.addTo(MP);this.innerHTML="&#128506;"}
-  else{MP.removeLayer(SAT);MP.removeLayer(LAB);this.innerHTML="&#128752;"}
+  var hasMb = !!getMbTok();
+  if(isSat){SAT.addTo(MP);if(!hasMb && LAB)LAB.addTo(MP);this.innerHTML="&#128506;"}
+  else{MP.removeLayer(SAT);if(LAB)MP.removeLayer(LAB);this.innerHTML="&#128752;"}
 };
 $("mfol").onclick = $("q-loc").onclick = function(){
   if(navigator.geolocation){
@@ -3134,6 +3153,17 @@ if(!isLocalDevHost()){
 }
 updateServerLabels();
 applyLang();
+api("GET","/api/driver/config",null,function(cfg){
+  if(cfg && cfg.mapboxToken && cfg.mapboxToken.indexOf("pk.")===0){
+    S.mapboxToken = cfg.mapboxToken;
+    try{ localStorage.setItem("fg_mapbox_tok", cfg.mapboxToken); }catch(e){}
+    if(MP){
+      if(BASE){ try{MP.removeLayer(BASE);}catch(e){} }
+      mkBase(MP,1);
+      SAT = makeSatLayer();
+    }
+  }
+});
 })();
 </script>
 </body>
