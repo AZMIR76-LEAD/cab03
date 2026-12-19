@@ -792,5 +792,36 @@ describe('Security Regression Suite: Auth, Authorization, Uploads, Rate Limits &
     assert.equal(badRevGeo.status, 400);
     const badSearch = await fetch(`${baseUrl}/api/routes/search?q=dindigul&lat=999&lng=77.9`);
     assert.equal(badSearch.status, 400);
+
+    // 8. Auto-GPS startup, non-rotated map car plates, crisp SVG icons & clean scrollbars
+    const rootDirPath = path.resolve(process.cwd());
+
+    const appJsx = fs.readFileSync(path.join(rootDirPath, 'src', 'App.jsx'), 'utf8');
+    assert.ok(appJsx.includes('DeviceLocation.requestPermission()'));
+    assert.ok(appJsx.includes('DeviceLocation.watchPosition'));
+    assert.ok(appJsx.includes('applyAutoGpsFix'));
+
+    const realMapJsx = fs.readFileSync(path.join(rootDirPath, 'src', 'components', 'common', 'RealMap.jsx'), 'utf8');
+    assert.ok(!realMapJsx.includes('📍'));
+    assert.ok(!realMapJsx.includes('🏁'));
+    assert.ok(realMapJsx.includes('ResizeObserver'));
+    const carFnSlice = realMapJsx.slice(
+      realMapJsx.indexOf('function createCarIcon'),
+      realMapJsx.indexOf('export default function RealMap')
+    );
+    const rotIdx = carFnSlice.indexOf('transform: rotate(${heading}deg)');
+    const plateIdx = carFnSlice.indexOf('${plate');
+    assert.ok(rotIdx > -1 && plateIdx > rotIdx);
+    const plateCloseWrapper = carFnSlice.indexOf('</div>', rotIdx);
+    assert.ok(plateCloseWrapper > -1 && plateCloseWrapper < plateIdx);
+
+    const driverHtml = fs.readFileSync(path.join(rootDirPath, 'driver', 'index.html'), 'utf8');
+    assert.ok(driverHtml.includes('function startAutoGps('));
+    assert.ok(driverHtml.includes('startAutoGps(true)'));
+    assert.ok(driverHtml.includes('function svgIcon('));
+    assert.ok(!/&#127968;|&#128176;|&#128662;|&#128100;|&#128752;|&#127919;/.test(driverHtml));
+
+    const fullscreenCss = fs.readFileSync(path.join(rootDirPath, 'src', 'styles', 'fullscreen.css'), 'utf8');
+    assert.ok(fullscreenCss.includes('.no-scrollbar::-webkit-scrollbar'));
   });
 });

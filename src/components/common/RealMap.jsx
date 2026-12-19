@@ -23,46 +23,41 @@ export const DINDIGUL_GEO = {
 // Custom Leaflet HTML Pin Generators
 function createPinIcon(type, label = '') {
   const isPickup = type === 'pickup';
-  const color = isPickup ? '#10B981' : '#6366F1';
-  const glow = isPickup ? 'rgba(16, 185, 129, 0.4)' : 'rgba(99, 102, 241, 0.4)';
+  const color = isPickup ? '#159957' : '#5427A8';
+  const glow = isPickup ? 'rgba(21, 153, 87, 0.35)' : 'rgba(84, 39, 168, 0.35)';
+  const innerSvg = isPickup
+    ? `<circle cx="12" cy="12" r="4.5" fill="#FFFFFF"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-opacity="0.7"/>`
+    : `<rect x="7" y="7" width="10" height="10" rx="2" fill="#F5C400"/><circle cx="12" cy="12" r="2.2" fill="#24153F"/>`;
 
   const html = `
     <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
       <div style="
-        width: 34px;
-        height: 34px;
-        border-radius: 50%;
+        width: 32px;
+        height: 32px;
+        border-radius: 50% 50% 50% 0;
+        transform: rotate(-45deg);
         background-color: ${color};
-        border: 3px solid #FFFFFF;
-        box-shadow: 0 0 15px ${glow}, 0 4px 10px rgba(0,0,0,0.3);
+        border: 2.5px solid #FFFFFF;
+        box-shadow: 0 0 12px ${glow}, 0 4px 10px rgba(0,0,0,0.28);
         display: flex;
         align-items: center;
         justify-content: center;
-        color: white;
-        font-weight: 700;
-        font-size: 13px;
       ">
-        ${isPickup ? '📍' : '🏁'}
+        <svg width="16" height="16" viewBox="0 0 24 24" style="transform: rotate(45deg); display: block;">${innerSvg}</svg>
       </div>
-      <div style="
-        width: 8px;
-        height: 8px;
-        background-color: ${color};
-        transform: rotate(45deg);
-        margin-top: -4px;
-      "></div>
       ${label ? `
         <div style="
-          margin-top: 4px;
-          background: rgba(15, 23, 42, 0.85);
+          margin-top: 6px;
+          background: rgba(24, 9, 59, 0.9);
           backdrop-filter: blur(4px);
-          color: white;
+          color: #FFFFFF;
           font-size: 10px;
-          font-weight: 600;
-          padding: 2px 6px;
-          border-radius: 4px;
+          font-weight: 700;
+          padding: 2px 7px;
+          border-radius: 6px;
           white-space: nowrap;
-          box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+          border: 1px solid rgba(255,255,255,0.16);
+          box-shadow: 0 2px 6px rgba(0,0,0,0.25);
         ">${label}</div>
       ` : ''}
     </div>
@@ -72,50 +67,54 @@ function createPinIcon(type, label = '') {
     html,
     className: 'fg-drivo-custom-pin',
     iconSize: [34, 46],
-    iconAnchor: [17, 36],
+    iconAnchor: [17, 34],
   });
 }
 
 function createCarIcon(heading = 0, isAssigned = true, plate = '') {
-  const bgColor = isAssigned ? '#F5C400' : '#E2E8F0';
+  const bgColor = isAssigned ? '#F5C400' : '#FFFFFF';
+  const strokeColor = '#24153F';
+  const borderColor = isAssigned ? '#5427A8' : '#5427A8';
   const iconHtml = `
     <div style="
       position: relative;
-      transform: rotate(${heading}deg);
-      transition: transform 0.4s ease-out;
       display: flex;
       flex-direction: column;
       align-items: center;
     ">
       <div style="
-        width: 32px;
-        height: 32px;
+        width: 30px;
+        height: 30px;
+        transform: rotate(${heading}deg);
+        transition: transform 0.4s ease-out;
         background: ${bgColor};
-        border: 2px solid #1E1236;
+        border: 2px solid ${borderColor};
         border-radius: 50%;
         display: flex;
         align-items: center;
         justify-content: center;
-        box-shadow: 0 3px 12px rgba(0,0,0,0.35);
+        box-shadow: 0 3px 10px rgba(24,9,59,0.28);
       ">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1E1236" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/>
-          <circle cx="7" cy="17" r="2"/>
-          <path d="M9 17h6"/>
-          <circle cx="17" cy="17" r="2"/>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2 16 8h1.5A1.5 1.5 0 0 1 19 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-9A1.5 1.5 0 0 1 6.5 8H8l4-6z"/>
+          <path d="M7.5 12.5h9"/>
+          <path d="M8 16.5h8"/>
         </svg>
       </div>
-      ${plate ? `
+      ${plate && isAssigned ? `
         <div style="
-          margin-top: 2px;
+          margin-top: 3px;
           background: #1E1236;
           color: #F5C400;
-          font-family: monospace;
-          font-size: 8px;
-          font-weight: 700;
-          padding: 1px 4px;
-          border-radius: 3px;
-          letter-spacing: 0.5px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 8.5px;
+          font-weight: 800;
+          padding: 1px 5px;
+          border-radius: 4px;
+          border: 1px solid rgba(245,196,0,0.45);
+          white-space: nowrap;
+          letter-spacing: 0.4px;
+          box-shadow: 0 2px 6px rgba(0,0,0,0.25);
         ">${plate}</div>
       ` : ''}
     </div>
@@ -124,8 +123,8 @@ function createCarIcon(heading = 0, isAssigned = true, plate = '') {
   return L.divIcon({
     html: iconHtml,
     className: 'fg-drivo-car-icon',
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
   });
 }
 
@@ -141,6 +140,8 @@ export default function RealMap({
   interactive = true,
   onLocationSelect = null,
   className = '',
+  safeTop = false,
+  compact = false,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -181,7 +182,21 @@ export default function RealMap({
       }
     }
 
+    const containerEl = mapContainerRef.current;
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined' && containerEl) {
+      resizeObserver = new ResizeObserver(() => {
+        if (mapInstanceRef.current) mapInstanceRef.current.invalidateSize();
+      });
+      resizeObserver.observe(containerEl);
+    }
+    const t1 = setTimeout(() => mapInstanceRef.current && mapInstanceRef.current.invalidateSize(), 160);
+    const t2 = setTimeout(() => mapInstanceRef.current && mapInstanceRef.current.invalidateSize(), 550);
+
     return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      if (resizeObserver) resizeObserver.disconnect();
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
@@ -360,7 +375,17 @@ export default function RealMap({
       <div ref={mapContainerRef} style={{ width: '100%', height: '100%', zIndex: 1 }} />
 
       {/* Floating Map Controls */}
-      <div style={{ position: 'absolute', right: 12, top: 12, zIndex: 400, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div
+        style={{
+          position: 'absolute',
+          right: 12,
+          top: safeTop ? 'calc(64px + env(safe-area-inset-top, 0px))' : 12,
+          zIndex: 400,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px',
+        }}
+      >
         {/* Style Toggle */}
         <button
           onClick={() => setMapStyle((s) => (s === 'voyager' ? 'dark' : 'voyager'))}
@@ -445,28 +470,30 @@ export default function RealMap({
       </div>
 
       {/* Dindigul Live GPS Badge */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 12,
-          top: 12,
-          zIndex: 400,
-          backgroundColor: 'rgba(255, 255, 255, 0.95)',
-          backdropFilter: 'blur(8px)',
-          border: '1px solid #E2E8F0',
-          boxShadow: '0 2px 10px rgba(0,0,0,0.08)',
-          borderRadius: '20px',
-          padding: '4px 10px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-        }}
-      >
-        <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10B981', display: 'inline-block', boxShadow: '0 0 6px #10B981' }} />
-        <span style={{ fontSize: '11px', fontWeight: 700, color: '#1E293B' }}>
-          {routeMeta ? `${routeMeta.durationMin} min · ${routeMeta.distanceKm} km` : (mapboxToken.startsWith('pk.') ? 'Mapbox Live' : 'Dindigul Live GPS')}
-        </span>
-      </div>
+      {!compact && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 12,
+            bottom: safeTop ? 24 : 12,
+            zIndex: 400,
+            backgroundColor: 'rgba(255, 255, 255, 0.95)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid #E2E8F0',
+            boxShadow: '0 2px 10px rgba(0,0,0,0.08)',
+            borderRadius: '20px',
+            padding: '4px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}
+        >
+          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10B981', display: 'inline-block', boxShadow: '0 0 6px #10B981' }} />
+          <span style={{ fontSize: '11px', fontWeight: 700, color: '#1E293B' }}>
+            {routeMeta ? `${routeMeta.durationMin} min · ${routeMeta.distanceKm} km` : (mapboxToken.startsWith('pk.') ? 'Mapbox Live' : 'Dindigul Live GPS')}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

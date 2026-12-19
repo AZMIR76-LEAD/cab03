@@ -3,6 +3,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RideXAPI } from './services/api';
+import { DeviceLocation } from './services/deviceLocation';
+import { applyAutoGpsFix } from './screens/mobile/ScreenRegistry';
 import { socketService } from './services/socket';
 import {
   ALL_MOBILE_SCREENS,
@@ -282,6 +284,46 @@ export default function App() {
       unbindPush();
     };
   }, [currentMobileScreen]);
+
+  // Automatic GPS permission & live fix every time app opens or resumes
+  useEffect(() => {
+    let active = true;
+    let stopWatch = null;
+
+    const runAutoGps = async () => {
+      try {
+        await DeviceLocation.requestPermission();
+        const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 });
+        if (!active || !pos || pos.isFallback) return;
+        let shortAddr = '';
+        try {
+          shortAddr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
+        } catch { /* ignore geocode timeout */ }
+        if (active) {
+          applyAutoGpsFix(pos.latitude, pos.longitude, shortAddr);
+        }
+      } catch { /* GPS may still be initializing; watchPosition will pick up */ }
+    };
+
+    runAutoGps();
+    stopWatch = DeviceLocation.watchPosition(async (pos) => {
+      if (!active || !pos || pos.isFallback) return;
+      applyAutoGpsFix(pos.latitude, pos.longitude, '');
+    });
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runAutoGps();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      active = false;
+      if (typeof stopWatch === 'function') stopWatch();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Native Android Status Bar Coloring
   useEffect(() => {

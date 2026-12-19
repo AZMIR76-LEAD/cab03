@@ -34,6 +34,37 @@ export let GLOBAL_PICKUP_COORDS = [10.3644, 77.9702];
 export let GLOBAL_USER_GPS_COORDS = null;
 export let GLOBAL_DESTINATION_LOCATION = '';
 export let GLOBAL_DESTINATION_COORDS = null;
+let GLOBAL_MANUAL_PICKUP_LOCKED = false;
+
+export function setGlobalDestinationCoords(coords) {
+  if (Array.isArray(coords) && coords.length === 2) {
+    GLOBAL_DESTINATION_COORDS = coords;
+  }
+}
+
+export function applyAutoGpsFix(lat, lng, fullAddress = '', force = false) {
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
+  const coords = [Number(lat), Number(lng)];
+  GLOBAL_USER_GPS_COORDS = coords;
+  if (force) GLOBAL_MANUAL_PICKUP_LOCKED = false;
+  if (!GLOBAL_MANUAL_PICKUP_LOCKED || force) {
+    GLOBAL_PICKUP_COORDS = coords;
+    if (fullAddress) {
+      GLOBAL_PICKUP_LOCATION = String(fullAddress).split(',').slice(0, 2).join(',').trim();
+    } else if (!GLOBAL_PICKUP_LOCATION) {
+      GLOBAL_PICKUP_LOCATION = `${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}`;
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fg:gps-updated', {
+      detail: {
+        coords: GLOBAL_PICKUP_COORDS,
+        userCoords: GLOBAL_USER_GPS_COORDS,
+        address: GLOBAL_PICKUP_LOCATION,
+      },
+    }));
+  }
+}
 export let GLOBAL_PAYMENT_RETURN_SCREEN = 's13_fare_estimate';
 export let GLOBAL_USER_PHONE = '';
 export let GLOBAL_USER_NAME = '';
@@ -2630,6 +2661,34 @@ export function VoiceSearchModal({ isOpen, onClose, onSelectDestination }) {
 export function Screen07Home({ onNavigate }) {
   const [searchValue, setSearchValue] = useState('');
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
+  const [gpsState, setGpsState] = useState(() => ({
+    address: GLOBAL_PICKUP_LOCATION,
+    coords: GLOBAL_PICKUP_COORDS,
+  }));
+
+  useEffect(() => {
+    const syncFromGlobals = () => {
+      setGpsState({
+        address: GLOBAL_PICKUP_LOCATION,
+        coords: [...GLOBAL_PICKUP_COORDS],
+      });
+    };
+    window.addEventListener('fg:gps-updated', syncFromGlobals);
+    if (!GLOBAL_USER_GPS_COORDS) {
+      DeviceLocation.requestPermission().then(() =>
+        DeviceLocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 8000 })
+      ).then(async (pos) => {
+        if (pos && !pos.isFallback) {
+          const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude).catch(() => '');
+          applyAutoGpsFix(pos.latitude, pos.longitude, addr);
+        }
+      }).catch(() => {});
+    }
+    return () => window.removeEventListener('fg:gps-updated', syncFromGlobals);
+  }, []);
+
+  const homePickupCoords = gpsState.coords || GLOBAL_PICKUP_COORDS;
+  const homePickupName = gpsState.address || GLOBAL_PICKUP_LOCATION;
 
   return (
     <div
@@ -2650,7 +2709,7 @@ export function Screen07Home({ onNavigate }) {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '10px 14px 8px',
+          padding: 'max(14px, calc(env(safe-area-inset-top, 0px) + 8px)) 14px 8px',
           gap: '8px',
           backgroundColor: '#F4F7FC',
           position: 'sticky',
@@ -2706,7 +2765,7 @@ export function Screen07Home({ onNavigate }) {
               flex: 1,
             }}
           >
-            {GLOBAL_PICKUP_LOCATION || 'Search Pickup Point...'}
+            {homePickupName || 'Detecting GPS...'}
           </span>
           <ChevronDown size={14} color="#64748B" style={{ marginLeft: 'auto', flexShrink: 0 }} />
         </div>
@@ -2902,11 +2961,12 @@ export function Screen07Home({ onNavigate }) {
       >
         {/* Real Interactive Map Canvas (Google Maps / OpenStreetMap / Vector Mode) */}
         <MapCanvas
-          pickup={{ name: GLOBAL_PICKUP_LOCATION || 'Dindigul Junction', lat: 10.3644, lng: 77.9702, x: 38, y: 70 }}
-          destination={{ name: GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand', lat: 10.3686, lng: 77.9745, x: 72, y: 32 }}
+          pickup={{ name: homePickupName || 'Current GPS Location', lat: homePickupCoords[0], lng: homePickupCoords[1], x: 38, y: 70 }}
+          destination={{ name: GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand', lat: GLOBAL_DESTINATION_COORDS ? GLOBAL_DESTINATION_COORDS[0] : 10.3686, lng: GLOBAL_DESTINATION_COORDS ? GLOBAL_DESTINATION_COORDS[1] : 77.9745, x: 72, y: 32 }}
           tripState="idle"
           showRoute={true}
           interactive={true}
+          compact={true}
           height="100%"
           onMapClick={() => onNavigate('s09_destination_search')}
         />
@@ -3083,11 +3143,13 @@ export function Screen07Home({ onNavigate }) {
 
         {/* 3 Quick Destination Cards - Scrollable & Clean */}
         <div
+          className="no-scrollbar"
           style={{
             display: 'flex',
             gap: '8px',
             overflowX: 'auto',
             scrollbarWidth: 'none',
+            msOverflowStyle: 'none',
             WebkitOverflowScrolling: 'touch',
             paddingBottom: '2px',
             marginBottom: '12px',
@@ -3315,6 +3377,7 @@ export function Screen08Pickup({ onNavigate }) {
 
   const handleSelectSpot = (spotName) => {
     setPickup(spotName);
+    GLOBAL_MANUAL_PICKUP_LOCKED = true;
     GLOBAL_PICKUP_LOCATION = spotName;
     setViewMode('map');
   };
@@ -3322,13 +3385,12 @@ export function Screen08Pickup({ onNavigate }) {
   const handleUseGPS = async () => {
     setIsLocating(true);
     try {
+      await DeviceLocation.requestPermission();
       const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: true });
-      GLOBAL_USER_GPS_COORDS = [pos.latitude, pos.longitude];
-      GLOBAL_PICKUP_COORDS = [pos.latitude, pos.longitude];
       const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
       const name = addr ? addr.split(',').slice(0, 2).join(',') : `${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)} (Live GPS)`;
       setPickup(name);
-      GLOBAL_PICKUP_LOCATION = name;
+      applyAutoGpsFix(pos.latitude, pos.longitude, addr || name, true);
     } catch (err) {
       console.warn('[Screen08Pickup] GPS detection error:', err);
       const gpsName = 'Dindigul Junction (Live GPS)';
@@ -3348,7 +3410,7 @@ export function Screen08Pickup({ onNavigate }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       {/* Top Header */}
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)', zIndex: 10 }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)', zIndex: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button
             onClick={() => onNavigate('s07_home')}
@@ -3616,7 +3678,7 @@ export function Screen08Pickup({ onNavigate }) {
             </div>
 
             {/* Quick Location Chips */}
-            <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none', marginBottom: '14px' }}>
+            <div className="no-scrollbar" style={{ display: 'flex', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none', marginBottom: '14px' }}>
               {popularPickupSpots.slice(0, 4).map((s) => (
                 <button
                   key={s.id}
@@ -3703,7 +3765,7 @@ export function Screen09DestinationSearch({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <button
           onClick={() => onNavigate('s07_home')}
           style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
@@ -3886,11 +3948,11 @@ export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVeh
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
-      <div style={{ height: '180px', position: 'relative', flexShrink: 0 }}>
-        <MapCanvas tripState="idle" showRoute={true} interactive={false} />
+      <div style={{ height: '215px', position: 'relative', flexShrink: 0 }}>
+        <MapCanvas tripState="idle" showRoute={true} interactive={false} safeTop={true} />
         <button
           onClick={() => onNavigate('s09_destination_search')}
-          style={{ position: 'absolute', top: '12px', left: '16px', zIndex: 10, width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.3)' }}
+          style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '16px', zIndex: 460, width: '38px', height: '38px', borderRadius: '11px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.35)' }}
         >
           <ArrowLeft size={18} />
         </button>
@@ -4039,7 +4101,7 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       {/* Top Floating Route Bar (Purple 25% + Yellow 25%) */}
-      <div style={{ position: 'absolute', top: '12px', left: '16px', right: '16px', zIndex: 20, backgroundColor: '#5427A8', borderRadius: '16px', padding: '12px 14px', border: '1.5px solid rgba(245, 196, 0, 0.35)', boxShadow: '0 8px 24px rgba(84, 39, 168, 0.35)' }}>
+      <div style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '14px', right: '14px', zIndex: 460, backgroundColor: '#5427A8', borderRadius: '16px', padding: '11px 14px', border: '1.5px solid rgba(245, 196, 0, 0.35)', boxShadow: '0 8px 24px rgba(84, 39, 168, 0.35)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <button onClick={() => onNavigate('s10_choose_ride')} style={{ color: '#FFFFFF' }}>
             <ArrowLeft size={18} />
@@ -4061,8 +4123,8 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
       </div>
 
       {/* Map Viewport */}
-      <div style={{ flex: 1, minHeight: '190px' }}>
-        <MapCanvas tripState="idle" showRoute={true} />
+      <div style={{ flex: 1, minHeight: '220px' }}>
+        <MapCanvas tripState="idle" showRoute={true} safeTop={true} />
       </div>
 
       {/* Sliding Bargaining Bottom Sheet (White 30% Canvas) */}
@@ -4345,11 +4407,11 @@ export function Screen12BookingConfirm({ onNavigate, selectedVehicle = 'sedan' }
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
-      <div style={{ height: '200px', position: 'relative' }}>
-        <MapCanvas tripState="idle" showRoute={true} interactive={false} />
+      <div style={{ height: '220px', position: 'relative' }}>
+        <MapCanvas tripState="idle" showRoute={true} interactive={false} safeTop={true} />
         <button
           onClick={() => onNavigate('s11_route_preview')}
-          style={{ position: 'absolute', top: '12px', left: '16px', zIndex: 10, width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.3)' }}
+          style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '16px', zIndex: 460, width: '38px', height: '38px', borderRadius: '11px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.35)' }}
         >
           <ArrowLeft size={18} />
         </button>
@@ -4454,7 +4516,7 @@ export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) 
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px' }}>
         <button onClick={() => onNavigate('s12_booking_confirm')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>
@@ -4799,17 +4861,17 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <div style={{ flex: 1 }}>
-        <MapCanvas tripState="finding" showRoute={true} />
+        <MapCanvas tripState="finding" showRoute={true} safeTop={true} />
       </div>
 
       {/* Floating Offer Badge at Top of Map */}
       <div
         style={{
           position: 'absolute',
-          top: '16px',
+          top: 'calc(14px + env(safe-area-inset-top, 0px))',
           left: '16px',
           right: '16px',
-          zIndex: 30,
+          zIndex: 460,
           backgroundColor: '#5427A8',
           borderRadius: '16px',
           padding: '10px 16px',
@@ -5125,7 +5187,7 @@ export function Screen15DriverAssigned({ onNavigate }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <div style={{ flex: 1 }}>
-        <MapCanvas tripState="arriving" showRoute={true} progress={0.12} />
+        <MapCanvas tripState="arriving" showRoute={true} progress={0.12} safeTop={true} />
       </div>
 
       <div style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: '26px', borderTopRightRadius: '26px', padding: '20px 20px 16px', borderTop: '1.5px solid #E5DFF0', boxShadow: '0 -8px 24px rgba(36, 21, 63, 0.12)', zIndex: 20 }}>
@@ -5284,6 +5346,7 @@ export function Screen16DriverArriving({ onNavigate }) {
           progress={arrivalProgress}
           driverName={activeDriver.name}
           carModel={activeDriver.vehicle.model}
+          safeTop={true}
         />
       </div>
 
@@ -5466,6 +5529,7 @@ export function Screen17DriverArrived({ onNavigate }) {
           progress={1}
           driverName={activeDriver.name}
           carModel={activeDriver.vehicle.model}
+          safeTop={true}
         />
       </div>
 
@@ -5571,6 +5635,7 @@ export function Screen18TripStarted({ onNavigate }) {
           progress={0.15}
           driverName={activeDriver.name}
           carModel={activeDriver.vehicle.model}
+          safeTop={true}
         />
       </div>
 
@@ -5685,6 +5750,7 @@ export function Screen19TripInProgress({ onNavigate }) {
           progress={tripProgress}
           driverName={activeDriver.name}
           carModel={activeDriver.vehicle.model}
+          safeTop={true}
         />
       </div>
 
@@ -5901,7 +5967,7 @@ export function Screen21ConfirmPayment({ onNavigate }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       {/* Header */}
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button onClick={() => onNavigate('s20_trip_completed')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
             <ArrowLeft size={20} />
@@ -6190,7 +6256,7 @@ export function Screen23Receipt({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>
@@ -6313,7 +6379,7 @@ export function Screen23RideHistory({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}>
             <ArrowLeft size={20} />
@@ -6432,7 +6498,7 @@ export function Screen24RideDetails({ onNavigate }) {
   const activeDriver = getActiveDriver();
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <button onClick={() => onNavigate('s23_ride_history')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>
@@ -6535,7 +6601,7 @@ export function Screen25SavedPlaces({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button onClick={() => onNavigate('s29_profile')} style={{ color: '#FFFFFF' }}>
             <ArrowLeft size={20} />
@@ -6614,7 +6680,7 @@ export function Screen26PaymentMethods({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <button
           onClick={() => onNavigate(GLOBAL_PAYMENT_RETURN_SCREEN || 's13_fare_estimate')}
           style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
@@ -6942,7 +7008,7 @@ export function Screen28Wallet({ onNavigate }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       {/* Top Header */}
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}>
             <ArrowLeft size={20} />
@@ -7209,7 +7275,7 @@ export function Screen28Wallet({ onNavigate }) {
                   </div>
 
                   {/* Preset Amount Chips */}
-                  <div style={{ display: 'flex', gap: '6px', marginTop: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
+                  <div className="no-scrollbar" style={{ display: 'flex', gap: '6px', marginTop: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
                     {[200, 500, 1000, 2000, 5000].map((preset) => (
                       <button
                         key={preset}
@@ -8965,7 +9031,7 @@ export function Screen33Notifications({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>
@@ -8973,7 +9039,7 @@ export function Screen33Notifications({ onNavigate }) {
       </div>
 
       {/* Filter tabs */}
-      <div style={{ display: 'flex', gap: '8px', padding: '12px 16px', overflowX: 'auto', backgroundColor: '#F8F6FD', borderBottom: '1px solid #E5DFF0' }}>
+      <div className="no-scrollbar" style={{ display: 'flex', gap: '8px', padding: '12px 16px', overflowX: 'auto', backgroundColor: '#F8F6FD', borderBottom: '1px solid #E5DFF0' }}>
         {['all', 'ride', 'payment', 'promo', 'safety'].map((cat) => (
           <button
             key={cat}
@@ -9099,7 +9165,7 @@ export function Screen34Help({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <button onClick={() => onNavigate('s29_profile')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>
@@ -9311,7 +9377,7 @@ export function Screen35Settings({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      <div style={{ padding: '16px 20px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
+      <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <button onClick={() => onNavigate('s29_profile')} style={{ color: '#FFFFFF' }}>
           <ArrowLeft size={20} />
         </button>

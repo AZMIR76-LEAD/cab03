@@ -18,6 +18,8 @@ export default function MapCanvas({
   onMapClick = null,
   height = '100%',
   className = '',
+  safeTop = false,
+  compact = false,
 }) {
   // Convert coordinates to real Dindigul Lat/Lng
   const pickupLat = pickup?.lat || (10.3644 + ((pickup?.y || 70) - 70) * -0.0005);
@@ -67,6 +69,8 @@ export default function MapCanvas({
           tripState={tripState}
           showRoute={showRoute}
           interactive={interactive}
+          safeTop={safeTop}
+          compact={compact}
           height="100%"
         />
       )}

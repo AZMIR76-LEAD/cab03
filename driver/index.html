@@ -796,7 +796,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         </div>
         <div class="row" style="gap:6px">
           <button type="button" class="lang-chip" id="auth-lang">EN / தமிழ்</button>
-          <button type="button" class="lang-chip" id="btn-auth-server" aria-label="Server Settings" title="Server Settings">&#9881;</button>
+          <button type="button" class="lang-chip" id="btn-auth-server" aria-label="Server Settings" title="Server Settings"><i data-ic="gear" data-icsize="15"></i></button>
         </div>
       </div>
       <h1 id="auth-title" data-t>Partner Sign In</h1>
@@ -842,10 +842,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
           <div class="fg">
             <label data-t>Vehicle category</label>
             <div class="cat-pills" id="auth-cats" role="radiogroup" aria-label="Vehicle category">
-              <button type="button" class="cat-pill" data-cat="Mini">&#128663;<span>Mini</span></button>
-              <button type="button" class="cat-pill on" data-cat="Sedan">&#128664;<span>Sedan</span></button>
-              <button type="button" class="cat-pill" data-cat="SUV">&#128665;<span>SUV</span></button>
-              <button type="button" class="cat-pill" data-cat="Premium">&#128081;<span>Premium</span></button>
+              <button type="button" class="cat-pill" data-cat="Mini"><i data-ic="car" data-icsize="15"></i><span>Mini</span></button>
+              <button type="button" class="cat-pill on" data-cat="Sedan"><i data-ic="car" data-icsize="15"></i><span>Sedan</span></button>
+              <button type="button" class="cat-pill" data-cat="SUV"><i data-ic="car" data-icsize="15"></i><span>SUV</span></button>
+              <button type="button" class="cat-pill" data-cat="Premium"><i data-ic="star" data-icsize="15"></i><span>Premium</span></button>
             </div>
           </div>
         </div>
@@ -926,13 +926,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <!-- 5. DRIVER DUTY COCKPIT -->
   <section id="home" class="hide" aria-label="Driver Dashboard">
     <header class="top-bar">
-      <button type="button" class="hb-btn" id="hb" aria-label="Menu" aria-expanded="false">&#9776;<span class="hb-dot" id="hbd"></span></button>
+      <button type="button" class="hb-btn" id="hb" aria-label="Menu" aria-expanded="false"><i data-ic="menu" data-icsize="19"></i><span class="hb-dot" id="hbd"></span></button>
       <div class="top-brand">
         <b>FG <span>DRIVO</span> PARTNER</b>
         <small id="top-zone">Dindigul Zone &middot; Verified</small>
       </div>
       <div class="goal-pill" id="gpill">
-        <span id="gpt" class="num">&#127919; &#8377;0</span>
+        <span id="gpt" class="num"><i data-ic="target" data-icsize="13" style="margin-right:4px;color:#F5C400"></i> &#8377;0</span>
         <i><b id="gpb"></b></i>
       </div>
       <span class="duty-pill" id="pill" data-t>OFFLINE</span>
@@ -944,7 +944,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         <div class="duty-card">
           <div class="duty-head">
             <div class="duty-meta">
-              <div class="duty-shift num" id="shift-clk">&#9201; Shift 00:00:00</div>
+              <div class="duty-shift num" id="shift-clk"><i data-ic="clock" data-icsize="13" style="margin-right:4px"></i>Shift 00:00:00</div>
               <b id="hgn">Driver Partner</b>
               <small id="hgc">Dindigul &middot; Sedan &middot; TN 57</small>
               <small id="msg" style="margin-top:6px;color:var(--y-bright);font-weight:800" data-t>Tap GO ONLINE to receive ride requests</small>
@@ -984,11 +984,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
         <div class="map-wrap" id="mw">
           <div id="rmap"></div>
-          <button type="button" class="mbt" id="mx" style="top:10px;right:10px" title="Expand Map" aria-label="Expand Map">&#10530;</button>
-          <button type="button" class="mbt" id="mlay" style="bottom:62px;right:10px" title="Satellite View" aria-label="Toggle Satellite Map">&#128752;</button>
-          <button type="button" class="mbt" id="mfol" style="bottom:12px;right:10px;background:var(--y)" title="My Location" aria-label="Center GPS Location">&#127919;</button>
+          <button type="button" class="mbt" id="mx" style="top:10px;right:10px" title="Expand Map" aria-label="Expand Map" data-ic="expand" data-icsize="17"></button>
+          <button type="button" class="mbt" id="mlay" style="bottom:62px;right:10px" title="Satellite View" aria-label="Toggle Satellite Map" data-ic="layers" data-icsize="17"></button>
+          <button type="button" class="mbt" id="mfol" style="bottom:12px;right:10px;background:var(--y)" title="My Location" aria-label="Center GPS Location" data-ic="locate" data-icsize="17"></button>
           <div id="locb" class="hide">
-            <div style="font-size:32px">&#128205;</div>
+            <div style="width:54px;height:54px;border-radius:16px;background:rgba(84,39,168,0.1);color:var(--p);display:inline-flex;align-items:center;justify-content:center;margin:0 auto" data-ic="gps" data-icsize="26"></div>
             <b data-t>Turn on GPS Location</b>
             <p style="margin:0;font-size:12px;opacity:.85" data-t>Enable GPS to broadcast live coordinates for nearby pickups.</p>
             <div id="locb-e" style="font-size:11.5px;color:#FFD0D0"></div>
@@ -997,10 +997,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         </div>
 
         <div class="act-grid">
-          <button type="button" class="act-tile" id="q-loc"><i>&#128205;</i><span data-t>My GPS</span></button>
-          <button type="button" class="act-tile kyc" id="q-kyc"><i>&#128203;</i><span data-t>My Docs</span></button>
-          <button type="button" class="act-tile" id="q-sup"><i>&#128222;</i><span data-t>Helpline</span></button>
-          <button type="button" class="act-tile sos" id="q-sos"><i>&#128680;</i><span data-t>112 SOS</span></button>
+          <button type="button" class="act-tile" id="q-loc"><i data-ic="gps" data-icsize="20" style="color:var(--p)"></i><span data-t>My GPS</span></button>
+          <button type="button" class="act-tile kyc" id="q-kyc"><i data-ic="docs" data-icsize="20"></i><span data-t>My Docs</span></button>
+          <button type="button" class="act-tile" id="q-sup"><i data-ic="phone" data-icsize="20" style="color:var(--p)"></i><span data-t>Helpline</span></button>
+          <button type="button" class="act-tile sos" id="q-sos"><i data-ic="sos" data-icsize="20"></i><span data-t>112 SOS</span></button>
         </div>
 
         <div class="card" id="rtH"></div>
@@ -1068,10 +1068,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
     <!-- Bottom Tab Bar -->
     <nav id="nav" aria-label="Primary Tabs">
-      <button type="button" class="act" data-t2="home"><i>&#127968;</i><span data-t>Home</span></button>
-      <button type="button" data-t2="earn"><i>&#128176;</i><span data-t>Earnings</span></button>
-      <button type="button" data-t2="trips"><i>&#128662;</i><span data-t>Trips</span></button>
-      <button type="button" data-t2="me"><i>&#128100;</i><span data-t>Profile</span></button>
+      <button type="button" class="act" data-t2="home"><i data-ic="home"></i><span data-t>Home</span></button>
+      <button type="button" data-t2="earn"><i data-ic="wallet"></i><span data-t>Earnings</span></button>
+      <button type="button" data-t2="trips"><i data-ic="car"></i><span data-t>Trips</span></button>
+      <button type="button" data-t2="me"><i data-ic="user"></i><span data-t>Profile</span></button>
     </nav>
 
     <!-- Dispatch / Active Trip Bottom Sheet -->
@@ -1100,6 +1100,45 @@ function $(id){return document.getElementById(id)}
 function qa(sel){return [].slice.call(document.querySelectorAll(sel))}
 function esc(x){return String(x==null?"":x).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function inr(n){return "\u20B9"+Math.round(Number(n)||0).toLocaleString("en-IN")}
+
+var ICONS = {
+  home:'<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
+  wallet:'<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  car:'<path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
+  user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  gps:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  docs:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/>',
+  phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  sos:'<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  layers:'<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  map:'<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>',
+  locate:'<circle cx="12" cy="12" r="7"/><line x1="12" y1="1" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="1" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="23" y2="12"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>',
+  expand:'<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>',
+  close:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>',
+  target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
+  star:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>',
+  chart:'<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  bell:'<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+  upi:'<rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>',
+  card:'<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
+  chat:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  check:'<polyline points="20 6 9 17 4 12"/>',
+  menu:'<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
+};
+function svgIcon(name, size, styleExtra){
+  var p = ICONS[name] || ICONS.gps;
+  var s = size || 19;
+  return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex:none'+(styleExtra?';'+styleExtra:'')+'">'+p+'</svg>';
+}
+function applyStaticIcons(){
+  qa("[data-ic]").forEach(function(el){
+    el.innerHTML = svgIcon(el.getAttribute("data-ic"), Number(el.getAttribute("data-icsize"))||20);
+  });
+}
 
 var LANG = localStorage.getItem("fg_lang") || "en";
 var S = {
@@ -1756,7 +1795,7 @@ function openSectionForm(idx){
       html += '<label class="up-box" id="f_'+f.k+'">'+
         '<input type="file" accept="image/jpeg,image/png,image/webp" hidden>'+
         (safeV?'<img class="up-prev" src="'+safeV+'" alt="Preview">':'')+
-        '<span>'+(safeV?t("Change photo"):'&#128247; '+t("Tap to upload / capture"))+'</span>'+
+        '<span>'+(safeV?t("Change photo"):t("Tap to upload / capture"))+'</span>'+
       '</label>';
     } else {
       html += '<input class="inp" id="f_'+f.k+'" type="'+(f.t==="date"?"date":"text")+'" value="'+esc(v)+'"'+
@@ -1982,7 +2021,7 @@ function afterOtp(){
 
   S.sub = 1;
   finalizeToCockpit();
-  pushLoc();
+  startAutoGps(true);
   registerDriverPush();
 }
 
@@ -1994,24 +2033,26 @@ function enter(){
   $("frm").classList.add("hide");
   $("home").classList.remove("hide");
   updateServerLabels();
+  applyStaticIcons();
   prof();
   stats();
   hist();
   txt();
   mapInit();
-  mapMove();
+  startAutoGps(true);
   loadRt();
   getDriverSocket();
   registerDriverPush();
   clearInterval(S.rtp);
   S.rtp = setInterval(loadRt, 30000);
   setTimeout(function(){ if(MP) MP.invalidateSize(); }, 250);
+  setTimeout(function(){ if(MP) MP.invalidateSize(); }, 700);
 }
 
 function stats(){
   if($("sE")) $("sE").textContent = inr(S.earn);
   if($("sT")) $("sT").textContent = S.n;
-  if($("gpt")) $("gpt").textContent = "\uD83C\uDFAF " + inr(S.earn);
+  if($("gpt")) $("gpt").innerHTML = svgIcon("target",13,"margin-right:4px;color:#F5C400") + " " + inr(S.earn);
   if($("gpb")) $("gpb").style.width = Math.min(100, S.earn / GOAL * 100) + "%";
   if($("trip-cnt-lbl")) $("trip-cnt-lbl").textContent = H.length + " " + t("Trips");
   renderEarn();
@@ -2049,12 +2090,12 @@ $("q-kyc").onclick = openDetailsHub;
 /* Shift Timer while Online */
 function updateShiftClock(){
   var el = $("shift-clk"); if(!el) return;
-  if(!S.on || !S.shiftStart){ el.innerHTML = "&#9201; Shift 00:00:00"; return; }
+  if(!S.on || !S.shiftStart){ el.innerHTML = svgIcon("clock",13,"margin-right:4px") + "Shift 00:00:00"; return; }
   var sec = Math.max(0, Math.floor((Date.now()-S.shiftStart)/1000));
   var hh=("0"+Math.floor(sec/3600)).slice(-2);
   var mm=("0"+Math.floor((sec%3600)/60)).slice(-2);
   var ss=("0"+(sec%60)).slice(-2);
-  el.innerHTML = "&#9201; Shift " + hh + ":" + mm + ":" + ss;
+  el.innerHTML = svgIcon("clock",13,"margin-right:4px") + "Shift " + hh + ":" + mm + ":" + ss;
 }
 setInterval(updateShiftClock, 1000);
 
@@ -2168,11 +2209,15 @@ function mapInit(){
   mapLib(function(){
     if(MP || !window.LF) return;
     var c = S.loc&&S.loc.lat ? [S.loc.lat,S.loc.lng] : [10.3673,77.9803];
-    MP = LF.map("rmap",{zoomControl:false}).setView(c,14);
+    MP = LF.map("rmap",{zoomControl:false}).setView(c,15);
     mkBase(MP,1);
-    MK = LF.marker(c,{icon:LF.divIcon({className:"",html:'<div class="me"><i class="ar"></i></div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(MP);
+    var drvHtml = '<div style="width:36px;height:36px;border-radius:50%;background:rgba(84,39,168,0.18);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(245,196,0,0.6)"><div style="width:24px;height:24px;border-radius:50%;background:#5427A8;border:2.5px solid #F5C400;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(36,21,63,0.45)"><svg width="13" height="13" viewBox="0 0 24 24" fill="#F5C400"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg></div></div>';
+    MK = LF.marker(c,{icon:LF.divIcon({className:"",html:drvHtml,iconSize:[36,36],iconAnchor:[18,18]})}).addTo(MP);
     SAT = makeSatLayer();
     LAB = LF.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
+    if(window.ResizeObserver && $("rmap")){
+      try{ new ResizeObserver(function(){ if(MP) MP.invalidateSize(); }).observe($("rmap")); }catch(e){}
+    }
     setTimeout(function(){MP.invalidateSize();mapMove();if(S.on)hot(1)},220);
   });
 }
@@ -2193,30 +2238,24 @@ function hot(on){
 }
 $("mx").onclick = function(){
   var w=$("mw"), f=w.classList.toggle("full");
-  this.innerHTML = f ? "&#10005;" : "&#10530;";
+  this.innerHTML = svgIcon(f ? "close" : "expand", 18);
   setTimeout(function(){if(MP)MP.invalidateSize()},60);
 };
 $("mlay").onclick = function(){
   if(!MP || !SAT) return;
   isSat=!isSat;
   var hasMb = !!getMbTok();
-  if(isSat){SAT.addTo(MP);if(!hasMb && LAB)LAB.addTo(MP);this.innerHTML="&#128506;"}
-  else{MP.removeLayer(SAT);if(LAB)MP.removeLayer(LAB);this.innerHTML="&#128752;"}
+  if(isSat){SAT.addTo(MP);if(!hasMb && LAB)LAB.addTo(MP);this.innerHTML=svgIcon("map",18)}
+  else{MP.removeLayer(SAT);if(LAB)MP.removeLayer(LAB);this.innerHTML=svgIcon("layers",18)}
 };
 $("mfol").onclick = $("q-loc").onclick = function(){
-  if(navigator.geolocation){
-    navigator.geolocation.getCurrentPosition(function(p){
-      S.loc={lat:p.coords.latitude,lng:p.coords.longitude};
-      pushLoc();
-      if(MP){MP.setView([S.loc.lat,S.loc.lng],16);if(MK)MK.setLatLng([S.loc.lat,S.loc.lng]);}
-    },function(){if(MP)MP.setView([S.loc.lat,S.loc.lng],16);},{enableHighAccuracy:true,timeout:5000});
-  } else if(MP){
-    MP.setView([S.loc.lat,S.loc.lng],16);
-  }
+  S.pan = 0;
+  startAutoGps(true);
+  if(MP && S.loc && S.loc.lat){ MP.setView([S.loc.lat,S.loc.lng],16); if(MK) MK.setLatLng([S.loc.lat,S.loc.lng]); }
 };
 $("q-sup").onclick = function(){
   openModal(t("24x7 Partner Helpline"),
-    '<div style="text-align:center;padding:4px 0 10px"><div style="font-size:32px;margin-bottom:6px">&#128222;</div>'+
+    '<div style="text-align:center;padding:4px 0 10px"><div style="width:52px;height:52px;border-radius:16px;background:var(--v-soft);color:var(--p);display:inline-flex;align-items:center;justify-content:center;margin-bottom:8px">'+svgIcon("phone",26)+'</div>'+
     '<b>FG DRIVO Partner Support</b><p style="font-size:12.5px;color:var(--muted);margin:4px 0 12px">Dedicated partner helpdesk for trips, KYC &amp; payouts.</p>'+
     '<a href="tel:+914512428800" class="btn" style="text-decoration:none;margin-bottom:12px">Call +91 451 242 8800</a></div>'+
     '<div style="border-top:1px solid var(--border);padding-top:12px">'+
@@ -2289,12 +2328,53 @@ function pushLoc(){
     mapMove();
   }
 }
-if(navigator.geolocation){
-  navigator.geolocation.getCurrentPosition(function(p){
-    S.loc={lat:p.coords.latitude,lng:p.coords.longitude};
-    if(S.on) pushLoc();
-  },function(){},{enableHighAccuracy:true,timeout:6000});
+var _gpsWatchId = null;
+var _capGpsWatchId = null;
+var _lastPushAt = 0;
+
+function onLivePosition(coords, forceCenter){
+  if(!coords || !Number.isFinite(Number(coords.latitude)) || !Number.isFinite(Number(coords.longitude))) return;
+  S.loc = { lat: Number(coords.latitude), lng: Number(coords.longitude), heading: Number(coords.heading)||0 };
+  if(forceCenter) S.pan = 0;
+  mapMove();
+  var now = Date.now();
+  if((S.ph || (S.me && S.me.phone)) && (forceCenter || S.on) && (now - _lastPushAt > 4000)){
+    _lastPushAt = now;
+    pushLoc();
+  }
 }
+
+function startAutoGps(forceCenter){
+  try{
+    var capGeo = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Geolocation;
+    if(capGeo && capGeo.requestPermissions){
+      capGeo.requestPermissions().then(function(){
+        return capGeo.getCurrentPosition({enableHighAccuracy:true,timeout:10000});
+      }).then(function(pos){
+        if(pos && pos.coords) onLivePosition(pos.coords, forceCenter);
+      }).catch(function(){});
+      if(!_capGpsWatchId && capGeo.watchPosition){
+        _capGpsWatchId = capGeo.watchPosition({enableHighAccuracy:true,timeout:10000}, function(pos){
+          if(pos && pos.coords) onLivePosition(pos.coords, false);
+        });
+      }
+    }
+  }catch(e){}
+  if(navigator.geolocation){
+    navigator.geolocation.getCurrentPosition(function(p){
+      if(p && p.coords) onLivePosition(p.coords, forceCenter);
+    },function(){},{enableHighAccuracy:true,timeout:8000,maximumAge:4000});
+    if(_gpsWatchId === null){
+      _gpsWatchId = navigator.geolocation.watchPosition(function(p){
+        if(p && p.coords) onLivePosition(p.coords, false);
+      },function(){},{enableHighAccuracy:true,maximumAge:5000,timeout:12000});
+    }
+  }
+}
+startAutoGps(true);
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState === "visible") startAutoGps(false);
+});
 function catNorm(c){
   if(!c || c==="all") return "";
   c = String(c).toLowerCase();
@@ -2582,16 +2662,16 @@ function trip(step){
 
   sheet(
     '<div class="row"><div><b style="font-size:16px;color:var(--p)">'+esc(lbl[0])+'</b></div><span class="duty-pill on">ACTIVE</span></div>'+
-    (step===1 ? '<div class="wait-pill num" id="wt-badge">&#9201; Complimentary Wait: 05:00</div>' : '')+
+    (step===1 ? '<div class="wait-pill num" id="wt-badge">'+svgIcon("clock",13,"margin-right:4px")+'Complimentary Wait: 05:00</div>' : '')+
     '<div class="route"><div>'+esc(t(r[0]))+'</div><div>'+esc(t(r[1]))+'</div></div>'+
     '<div class="row" style="padding:8px 12px;background:var(--v-soft);border-radius:14px">'+
       '<b>'+esc(S.rn||"Passenger")+'</b>'+
       '<span style="color:var(--p);font-weight:900">'+inr(r[3])+' &middot; &#9733; 4.9</span>'+
     '</div>'+
     '<div class="btns">'+
-      '<button type="button" class="btn soft" id="nv" style="flex:0 0 92px">&#128506; '+t("Route")+'</button>'+
-      '<button type="button" class="btn soft" id="chbtn" style="flex:0 0 54px;position:relative" aria-label="Chat with Passenger">&#128172;'+(S.chatUnread?'<span class="chat-bdg">'+S.chatUnread+'</span>':'')+'</button>'+
-      '<button type="button" class="btn soft" id="cl" style="flex:0 0 54px">&#128222;</button>'+
+      '<button type="button" class="btn soft" id="nv" style="flex:0 0 92px">'+svgIcon("map",16,"margin-right:4px")+t("Route")+'</button>'+
+      '<button type="button" class="btn soft" id="chbtn" style="flex:0 0 54px;position:relative" aria-label="Chat with Passenger">'+svgIcon("chat",17)+(S.chatUnread?'<span class="chat-bdg">'+S.chatUnread+'</span>':'')+'</button>'+
+      '<button type="button" class="btn soft" id="cl" style="flex:0 0 54px" aria-label="Call Passenger">'+svgIcon("phone",17)+'</button>'+
       '<button type="button" class="btn" id="nx">'+esc(lbl[1])+'</button>'+
     '</div>'
   );
@@ -2601,8 +2681,8 @@ function trip(step){
       S.waitSec--;
       var b=$("wt-badge"); if(!b) return clearInterval(S.waitInt);
       b.innerHTML = S.waitSec>=0
-        ? "&#9201; Complimentary Wait: " + formatWait(S.waitSec)
-        : "&#9888; Extra Waiting Time: " + formatWait(S.waitSec);
+        ? svgIcon("clock",13,"margin-right:4px")+"Complimentary Wait: " + formatWait(S.waitSec)
+        : svgIcon("sos",13,"margin-right:4px;color:var(--red)")+"Extra Waiting Time: " + formatWait(S.waitSec);
     },1000);
   }
 
@@ -2657,7 +2737,7 @@ function openTripChat(){
       '<div class="ch">'+
         '<button type="button" class="ic-btn" id="cback">&larr;</button>'+
         '<div style="flex:1;min-width:0"><b style="display:block;font-size:16px">'+esc(S.rn||"Passenger")+'</b><small style="opacity:.84;font-size:11.5px">Live Two-Way Trip Chat &middot; '+esc(S.rid)+'</small></div>'+
-        '<button type="button" class="ic-btn" id="ccall">&#128222;</button>'+
+        '<button type="button" class="ic-btn" id="ccall" aria-label="Call">'+svgIcon("phone",17)+'</button>'+
       '</div>'+
       '<div class="cchips">'+chips.map(function(c){return '<button type="button" data-c="'+esc(c)+'">'+esc(c)+'</button>'}).join("")+'</div>'+
       '<div class="cfeed" id="chat-feed"></div>'+
@@ -2701,7 +2781,7 @@ function otpUI(){
       '<div class="oh">'+
         '<button type="button" class="ic-btn" id="oback">&larr;</button>'+
         '<div style="flex:1;min-width:0"><b style="display:block;font-size:17px;line-height:1.25">Start Ride OTP</b><small style="display:block;opacity:.84;font-size:12px;margin-top:2px">Ask passenger '+esc(nm)+' for their 4-digit PIN</small></div>'+
-        '<button type="button" class="ic-btn" id="ocall">&#128222;</button>'+
+        '<button type="button" class="ic-btn" id="ocall" aria-label="Call">'+svgIcon("phone",17)+'</button>'+
       '</div>'+
       '<div class="oc">'+
         '<div class="row"><b>'+esc(nm)+'</b><span class="doc-pill ok">'+inr(r[3])+'</span></div>'+
@@ -2778,7 +2858,7 @@ function navGo(isDrop){
           '<div style="flex:1;min-width:0"><b style="display:block;font-size:14.5px">'+t(isDrop?"Navigate to drop":"Navigate to pickup")+'</b><small style="color:var(--muted);font-size:12px">'+esc(t(dest))+'</small></div>'+
         '</div>'+
         '<div class="nvc">'+
-          '<div class="row" style="margin-bottom:10px"><div><b id="neta" style="font-size:20px;color:var(--p)">-- min</b> <span id="ndist" style="color:var(--muted);font-weight:700;font-size:13px">Finding route...</span></div><button type="button" class="btn soft" id="nvk" style="width:auto;min-height:40px;padding:8px 12px">&#128222;</button></div>'+
+          '<div class="row" style="margin-bottom:10px"><div><b id="neta" style="font-size:20px;color:var(--p)">-- min</b> <span id="ndist" style="color:var(--muted);font-weight:700;font-size:13px">Finding route...</span></div><button type="button" class="btn soft" id="nvk" style="width:auto;min-height:40px;padding:8px 12px" aria-label="Call">'+svgIcon("phone",16)+'</button></div>'+
           '<div class="btns"><button type="button" class="btn soft" id="nvg" style="flex:0 0 120px">Google Maps</button><button type="button" class="btn" id="nvgo">'+t(isDrop?"Complete Trip":"I have arrived")+'</button></div>'+
         '</div>'+
       '</div>'
@@ -2832,7 +2912,7 @@ function payUI(){
   var UV="";
   if($("payv")) $("payv").remove();
   $("app").insertAdjacentHTML("beforeend",'<div id="payv"></div>');
-  var PM={cash:["\uD83D\uDCB5","Cash","Collect cash from customer"],upi:["\uD83D\uDCF1","UPI","Customer pays via UPI ID or QR"]};
+  var PM={cash:[svgIcon("cash",20,"color:#159957"),"Cash","Collect cash from customer"],upi:[svgIcon("upi",20,"color:var(--p)"),"UPI","Customer pays via UPI ID or QR"]};
 
   function draw(){
     var net=Math.round(fare*(1-COMM));
@@ -2877,13 +2957,13 @@ function payUI(){
     var pct=Math.min(100,Math.round(S.earn/GOAL*100));
     $("payv").innerHTML =
       '<div style="text-align:center;padding:42px 20px 10px">'+
-        '<div style="width:80px;height:80px;border-radius:50%;background:var(--g-soft);color:var(--g);font-size:40px;display:flex;align-items:center;justify-content:center;margin:0 auto 12px">&#10004;</div>'+
+        '<div style="width:80px;height:80px;border-radius:50%;background:var(--g-soft);color:var(--g);display:flex;align-items:center;justify-content:center;margin:0 auto 12px">'+svgIcon("check",38)+'</div>'+
         '<h2 style="margin:0;color:var(--p)">Payment Settled</h2>'+
         '<div class="pa num" style="margin:8px 0">'+inr(fare)+'</div>'+
         '<small style="color:var(--muted)">'+t(PM[sel][1])+' &middot; Added to your ledger</small>'+
       '</div>'+
       '<div class="card" style="margin:14px 16px">'+
-        '<div class="row"><b>&#127919; Daily Target</b><b class="num">'+inr(S.earn)+' / '+inr(GOAL)+' ('+pct+'%)</b></div>'+
+        '<div class="row"><b>'+svgIcon("target",15,"margin-right:6px;color:var(--p)")+'Daily Target</b><b class="num">'+inr(S.earn)+' / '+inr(GOAL)+' ('+pct+'%)</b></div>'+
         '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
       '</div>'+
       '<div style="padding:12px 16px 22px;margin-top:auto"><button type="button" class="btn" id="pdn">'+t("Done")+' &amp; Back Online</button></div>';
@@ -2929,12 +3009,12 @@ function renderEarn(){
     '</div>'+
     '<div class="card"><div class="row"><small style="color:var(--muted);font-weight:800">THIS WEEK</small><b class="num" style="color:var(--p)">'+inr(wk)+'</b></div><div class="chart" id="ch">'+bars+'</div></div>'+
     '<div class="card"><div class="sec-title" style="margin:0 0 6px"><span>Settlement Breakdown</span></div>'+
-      '<div class="li"><span><span class="mi">&#128181;</span>Cash Collected</span><b class="num">'+inr(cash)+'</b></div>'+
-      '<div class="li"><span><span class="mi">&#128241;</span>UPI Online</span><b class="num">'+inr(upi)+'</b></div>'+
-      '<div class="li"><span><span class="mi">&#128179;</span>Card Online</span><b class="num">'+inr(card)+'</b></div>'+
+      '<div class="li"><span><span class="mi" style="color:#159957">'+svgIcon("cash",17)+'</span>Cash Collected</span><b class="num">'+inr(cash)+'</b></div>'+
+      '<div class="li"><span><span class="mi" style="color:var(--p)">'+svgIcon("upi",17)+'</span>UPI Online</span><b class="num">'+inr(upi)+'</b></div>'+
+      '<div class="li"><span><span class="mi" style="color:var(--p)">'+svgIcon("card",17)+'</span>Card Online</span><b class="num">'+inr(card)+'</b></div>'+
       '<div class="li"><span>Next Bank / UPI Payout<small>Weekly Monday &middot; '+esc((S.me&&S.me.upi)||"Add UPI in KYC")+'</small></span><b class="num">'+inr(upi+card)+'</b></div>'+
     '</div>'+
-    '<div class="btns"><button type="button" class="btn soft" id="btn-rep-rev">&#128200; Revenue Report</button><button type="button" class="btn soft" id="btn-rep-log">&#128338; Login Report</button></div>';
+    '<div class="btns"><button type="button" class="btn soft" id="btn-rep-rev">'+svgIcon("chart",16,"margin-right:6px")+'Revenue Report</button><button type="button" class="btn soft" id="btn-rep-log">'+svgIcon("clock",16,"margin-right:6px")+'Login Report</button></div>';
 
   if($("btn-rep-rev")) $("btn-rep-rev").onclick = function(){ openSummary("rev"); };
   if($("btn-rep-log")) $("btn-rep-log").onclick = function(){ openSummary("log"); };
@@ -3037,14 +3117,14 @@ $("mo").onclick = function(e){ if(e.target===$("mo")) $("mo").classList.remove("
 function renderDrawer(){
   var m = S.me || {n:"Partner",vt:"Sedan",vn:"TN 57"};
   var items = [
-    ["dash","\uD83C\uDFE0","Dashboard"],
-    ["kyc","\uD83D\uDCCB","Details & KYC Hub"],
-    ["rep","\uD83D\uDCB0","Earnings & Payouts"],
-    ["rev","\uD83D\uDCCA","Revenue Summary"],
-    ["log","\uD83D\uDD52","Login & Duty Summary"],
-    ["noti","\uD83D\uDD14","Notifications"],
+    ["dash",svgIcon("home",18),"Dashboard"],
+    ["kyc",svgIcon("docs",18),"Details & KYC Hub"],
+    ["rep",svgIcon("wallet",18),"Earnings & Payouts"],
+    ["rev",svgIcon("chart",18),"Revenue Summary"],
+    ["log",svgIcon("clock",18),"Login & Duty Summary"],
+    ["noti",svgIcon("bell",18),"Notifications"],
     ["faq","\u2753","Partner FAQs"],
-    ["sup","\uD83D\uDCDE","24x7 Helpline"],
+    ["sup",svgIcon("phone",18),"24x7 Helpline"],
     ["set","\u2699\uFE0F","Server Endpoint Settings"]
   ];
   $("dwp").innerHTML =
@@ -3057,7 +3137,7 @@ function renderDrawer(){
       items.map(function(x){
         return '<div class="dmi" data-m="'+x[0]+'"><i>'+x[1]+'</i><span>'+t(x[2])+'</span>'+(x[0]==="noti"?'<em class="bd" style="font-style:normal">3</em>':"")+'</div>';
       }).join("")+
-      '<div class="dmi dlo" data-m="out"><i>&#128682;</i><span>Logout</span></div>'+
+      '<div class="dmi dlo" data-m="out"><i>'+svgIcon("logout",18)+'</i><span>Logout</span></div>'+
     '</div>';
   $("dw-x").onclick = closeDrawer;
 }
@@ -3081,7 +3161,7 @@ $("dwp").onclick = function(e){
     api("GET","/api/notifications?role=driver&phone="+encodeURIComponent(S.ph||""),null,function(res){
       var list = (res && res.notifications) || [];
       if(!list.length){
-        $("mob").innerHTML = '<div class="li"><span>&#128176; Monday Bank Payouts<small>Direct NEFT/UPI settlement active</small></span></div><div class="li"><span>&#127919; Peak Zone Bonus<small>Extra incentives around Dindigul Bus Stand 7-10 AM</small></span></div>';
+        $("mob").innerHTML = '<div class="li"><span>'+svgIcon("wallet",16,"margin-right:8px;color:var(--p)")+'Monday Bank Payouts<small>Direct NEFT/UPI settlement active</small></span></div><div class="li"><span>'+svgIcon("target",16,"margin-right:8px;color:var(--p)")+'Peak Zone Bonus<small>Extra incentives around Dindigul Bus Stand 7-10 AM</small></span></div>';
         return;
       }
       $("mob").innerHTML = list.slice(0,12).map(function(n){
@@ -3153,6 +3233,7 @@ if(!isLocalDevHost()){
 }
 updateServerLabels();
 applyLang();
+applyStaticIcons();
 api("GET","/api/driver/config",null,function(cfg){
   if(cfg && cfg.mapboxToken && cfg.mapboxToken.indexOf("pk.")===0){
     S.mapboxToken = cfg.mapboxToken;
