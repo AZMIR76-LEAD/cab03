@@ -2359,7 +2359,7 @@ function mapLib(cb){
   document.head.appendChild(sc);
 }
 
-var SAT=null, LAB=null, isSat=0, BASE=null;
+var SAT=null, LAB=null, isSat=0, BASE=null, NBASE=null;
 function getMbTok(){
   if(S && S.mapboxToken && S.mapboxToken.indexOf("pk.")===0) return S.mapboxToken;
   try{ var c=localStorage.getItem("fg_mapbox_tok")||""; return c.indexOf("pk.")===0 ? c : ""; }catch(e){ return ""; }
@@ -2368,21 +2368,31 @@ function mkBase(M, attr){
   var tok=getMbTok();
   var P=[];
   if(tok){
-    P.push(["https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token="+encodeURIComponent(tok),19,"&copy; Mapbox &copy; OpenStreetMap"]);
+    P.push(["https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token="+encodeURIComponent(tok),19,"&copy; Mapbox &copy; OpenStreetMap","mapbox"]);
   }
   P.push(
-    ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",17,"Tiles &copy; Esri"],
-    ["https://tile.openstreetmap.org/{z}/{x}/{y}.png",19,"&copy; OpenStreetMap"]
+    ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",17,"Tiles &copy; Esri","esri"],
+    ["https://tile.openstreetmap.org/{z}/{x}/{y}.png",19,"&copy; OpenStreetMap","osm"]
   );
   var i=0, cur=null, er=0;
   function use(){
-    if(cur) M.removeLayer(cur);
+    if(cur){ try{ M.removeLayer(cur); }catch(e){} }
     er=0;
     cur = LF.tileLayer(P[i][0],{maxNativeZoom:P[i][1],maxZoom:19,tileSize:256,attribution:attr?P[i][2]:""}).addTo(M);
-    BASE = cur;
-    cur.on("tileerror",function(){if(++er>=3 && i<P.length-1){i++;use();}});
+    if(cur.bringToBack) cur.bringToBack();
+    if(M===MP) BASE = cur;
+    else if(M===NM) NBASE = cur;
+    cur.on("tileerror",function(ev){
+      if(++er>=3 && i<P.length-1){
+        console.warn("[Driver Map] Tile provider '"+P[i][3]+"' failed ("+er+" errors); switching to '"+P[i+1][3]+"'.", (ev&&ev.error)||"");
+        if(P[i][3]==="mapbox") toast(t("Mapbox tiles unavailable — using backup map tiles."));
+        i++;
+        use();
+      }
+    });
   }
   use();
+  return cur;
 }
 function makeSatLayer(){
   var tok=getMbTok();
@@ -2409,8 +2419,10 @@ function mapInit(){
   });
 }
 function mapMove(){
-  if(!MP || !S.loc || !S.loc.lat) return;
+  if(!S.loc || !S.loc.lat) return;
   var c=[S.loc.lat,S.loc.lng];
+  if(NM && DM){ try{ DM.setLatLng(c); }catch(e){} }
+  if(!MP) return;
   if(MK) MK.setLatLng(c);
   if(!S.pan){ MP.setView(c,15); S.pan=1; }
   mapSyncRide(false);
@@ -2573,27 +2585,27 @@ $("q-sos").onclick = function(){
 function activeVtFilter(){ return S.vtFilter || "all"; }
 function pushLoc(){
   var dPh = S.ph || (S.me && S.me.phone);
-  if(dPh && S.loc && S.loc.lat){
-    api("POST","/api/driver/"+dPh+"/location",{
-      lat:S.loc.lat,
-      lng:S.loc.lng,
-      online:S.on,
-      name:(S.me&&S.me.n)||"Driver Partner",
-      vt:activeVtFilter(),
-      vn:(S.me&&S.me.vn)||"TN 57 AZ 4821"
-    },function(res){
-      if(res && res.kycBlocked){
-        S.st = res.status || "suspended";
-        lset("status", S.st);
-        if(S.on){ S.on=false; clearInterval(S.pl); txt(); hot(false); }
-        toast(res.reviewNote || "Account suspended or KYC rejected by Fleet Admin.");
-      }
-    });
-    mapMove();
-  }
+  if(!dPh || !S.loc || !S.loc.lat) return;
+  api("POST","/api/driver/"+dPh+"/location",{
+    lat:S.loc.lat,
+    lng:S.loc.lng,
+    online:S.on,
+    name:(S.me&&S.me.n)||"Driver Partner",
+    vt:activeVtFilter(),
+    vn:(S.me&&S.me.vn)||""
+  },function(res){
+    if(res && res.kycBlocked){
+      S.st = res.status || "suspended";
+      lset("status", S.st);
+      if(S.on){ S.on=false; clearInterval(S.pl); txt(); hot(false); }
+      toast(res.reviewNote || "Account suspended or KYC rejected by Fleet Admin.");
+    }
+  });
+  mapMove();
 }
 var _gpsWatchId = null;
 var _capGpsWatchId = null;
+var _capGpsWatchPending = false;
 var _lastPushAt = 0;
 
 function updateLocBanner(source, note){
@@ -2648,23 +2660,83 @@ function onGpsFailure(err){
   );
 }
 
-function startAutoGps(forceCenter){
+function isNativeGeo(){
   try{
-    var capGeo = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Geolocation;
-    if(capGeo && capGeo.requestPermissions){
-      capGeo.requestPermissions().then(function(){
-        return capGeo.getCurrentPosition({enableHighAccuracy:true,timeout:8000});
-      }).then(function(pos){
-        if(pos && pos.coords) onLivePosition(pos.coords, forceCenter);
-      }).catch(onGpsFailure);
-      if(!_capGpsWatchId && capGeo.watchPosition){
-        _capGpsWatchId = capGeo.watchPosition({enableHighAccuracy:true,timeout:8000}, function(pos, err){
+    return Boolean(
+      window.Capacitor &&
+      typeof window.Capacitor.isNativePlatform === "function" &&
+      window.Capacitor.isNativePlatform() &&
+      window.Capacitor.Plugins &&
+      window.Capacitor.Plugins.Geolocation
+    );
+  }catch(e){ return false; }
+}
+
+function stopAutoGps(){
+  if(_gpsWatchdog){ clearInterval(_gpsWatchdog); _gpsWatchdog = null; }
+  if(typeof _capGpsWatchId === "string" && _capGpsWatchId){
+    try{
+      var cg = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Geolocation;
+      if(cg && cg.clearWatch) Promise.resolve(cg.clearWatch({ id: _capGpsWatchId })).catch(function(){});
+    }catch(e){}
+    _capGpsWatchId = null;
+  }
+  _capGpsWatchPending = false;
+  if(_gpsWatchId !== null && navigator.geolocation){
+    try{ navigator.geolocation.clearWatch(_gpsWatchId); }catch(e){}
+    _gpsWatchId = null;
+  }
+}
+
+function isGeoPermGranted(perm){
+  return Boolean(perm && (perm.location === "granted" || perm.coarseLocation === "granted"));
+}
+
+function startAutoGps(forceCenter){
+  if(isNativeGeo()){
+    var capGeo = window.Capacitor.Plugins.Geolocation;
+    var permPromise = capGeo.checkPermissions
+      ? Promise.resolve(capGeo.checkPermissions()).then(function(cur){
+          if(isGeoPermGranted(cur)) return cur;
+          return capGeo.requestPermissions ? capGeo.requestPermissions() : cur;
+        })
+      : (capGeo.requestPermissions ? Promise.resolve(capGeo.requestPermissions()) : Promise.resolve({ location: "granted" }));
+
+    permPromise.then(function(perm){
+      if(!isGeoPermGranted(perm)){
+        onGpsFailure({ code: 1, message: "Location permission denied" });
+        return null;
+      }
+      if(!_capGpsWatchId && !_capGpsWatchPending && capGeo.watchPosition){
+        _capGpsWatchPending = true;
+        Promise.resolve(capGeo.watchPosition({ enableHighAccuracy: true, timeout: 8000 }, function(pos, err){
           if(pos && pos.coords) onLivePosition(pos.coords, false);
           else if(err) onGpsFailure(err);
+        })).then(function(watchId){
+          _capGpsWatchPending = false;
+          if(typeof watchId === "string" && watchId) _capGpsWatchId = watchId;
+        }).catch(function(err){
+          _capGpsWatchPending = false;
+          onGpsFailure(err);
         });
       }
+      return capGeo.getCurrentPosition({ enableHighAccuracy: true, timeout: 8000 });
+    }).then(function(pos){
+      if(pos && pos.coords) onLivePosition(pos.coords, forceCenter);
+    }).catch(onGpsFailure);
+
+    if(!_gpsWatchdog){
+      _gpsWatchdog = setInterval(function(){
+        if(!S.trip || !S.ph) return;
+        if(Date.now() - _lastGpsFixAt <= 5000) return;
+        capGeo.getCurrentPosition({ enableHighAccuracy: true, timeout: 5000 }).then(function(pos){
+          if(pos && pos.coords) onLivePosition(pos.coords, false);
+        }).catch(onGpsFailure);
+      }, 5000);
     }
-  }catch(e){}
+    return;
+  }
+
   if(navigator.geolocation){
     navigator.geolocation.getCurrentPosition(function(p){
       if(p && p.coords) onLivePosition(p.coords, forceCenter);
@@ -2680,6 +2752,7 @@ function startAutoGps(forceCenter){
   if(!_gpsWatchdog){
     _gpsWatchdog = setInterval(function(){
       if(!S.trip || !S.ph) return;
+      if(Date.now() - _lastGpsFixAt <= 5000) return;
       if(navigator.geolocation){
         navigator.geolocation.getCurrentPosition(function(p){
           if(p && p.coords) onLivePosition(p.coords, false);
@@ -2722,11 +2795,13 @@ function acceptIncomingOffer(x){
   S.pk = x.pickupCoords ? [x.pickupCoords.lat||10.3644, x.pickupCoords.lng||77.9702] : (x.plat ? [x.plat,x.plng] : [10.3644,77.9702]);
   S.dk = x.destinationCoords ? [x.destinationCoords.lat||10.3812, x.destinationCoords.lng||77.9480] : (x.dlat ? [x.dlat,x.dlng] : [10.3812,77.9480]);
   S.custLoc = (x.telematics && x.telematics.customerCoords) || x.customerCoords || null;
+  S.offerTimeout = (Number.isFinite(Number(x.timeoutSeconds)) && Number(x.timeoutSeconds) > 0) ? Math.min(120, Math.round(Number(x.timeoutSeconds))) : 30;
   showOfferSheet();
 }
 function pollOnce(){
   if(!S.on || S.trip || S.offer || $("sheet").classList.contains("up")) return;
-  var dPh = S.ph || (S.me && S.me.phone) || "9876543210";
+  var dPh = S.ph || (S.me && S.me.phone);
+  if(!dPh) return;
   var dId = "DRV-" + dPh.slice(-4);
   api("GET","/api/driver/"+dPh+"/ride?driverId="+dId+"&vt="+encodeURIComponent(activeVtFilter()),null,function(r){
     if(r && r.busyRideId && !S.trip){
@@ -2810,6 +2885,13 @@ function getDriverSocket(){
       registerWithDispatch();
       if(S.rid) socket.emit("ride:subscribe", S.rid);
     });
+    socket.on("connect_error",function(err){
+      var msg = String((err && err.message) || "");
+      console.warn("[Driver Socket] connect_error:", msg);
+      if(/unauthorized|invalid|expired|revoked/i.test(msg)){
+        forceDriverLogout("Session expired. Please sign in again.");
+      }
+    });
     socket.on("ride:offer_broadcast", acceptIncomingOffer);
     socket.on("passenger:telematics", function(d){
       if(!d || !d.customerCoords || (S.rid && d.rideId && d.rideId !== S.rid)) return;
@@ -2883,15 +2965,16 @@ function getDriverSocket(){
   return socket;
 }
 function registerWithDispatch(){
+  var dPh = S.ph || (S.me && S.me.phone);
+  if(!dPh) return;
   var s=getDriverSocket();
   if(s && s.connected){
-    var dPh = S.ph || (S.me&&S.me.phone) || "9876543210";
     s.emit("driver:register",{
       driverId:"DRV-"+dPh.slice(-4),
       phone:dPh,
       name:(S.me&&S.me.n)||"Driver Partner",
       vehicleType:activeVtFilter(),
-      vehicleNumber:(S.me&&S.me.vn)||"TN 57 AZ 4821",
+      vehicleNumber:(S.me&&S.me.vn)||"",
       rating:4.8,
       coords:S.loc||{lat:10.3673,lng:77.9803},
       isOnline:!!S.on
@@ -2920,8 +3003,8 @@ function declineOffer(){
   try{ localStorage.removeItem("fg_driver_offer"); }catch(e){}
   var curRid = S.rid;
   if(curRid) S.declined[curRid] = 1;
-  var dPh = S.ph || (S.me&&S.me.phone) || "9876543210";
-  if(curRid) api("POST","/api/ride/"+curRid+"/decline",{ph:dPh,driverId:"DRV-"+dPh.slice(-4)},function(){});
+  var dPh = S.ph || (S.me && S.me.phone);
+  if(curRid && dPh) api("POST","/api/ride/"+curRid+"/decline",{ph:dPh,driverId:"DRV-"+dPh.slice(-4)},function(){});
   sheet("");
   S.offer=null; S.r=null; S.rid=null;
   online(true);
@@ -2929,7 +3012,8 @@ function declineOffer(){
 
 function showOfferSheet(restoredSec){
   if(!S.on || S.trip || !S.offer) return;
-  var r = S.offer, sec = (typeof restoredSec === "number" && restoredSec > 0) ? Math.min(15, Math.ceil(restoredSec)) : 15;
+  var totalSec = (Number.isFinite(Number(S.offerTimeout)) && Number(S.offerTimeout) > 0) ? Math.round(Number(S.offerTimeout)) : 30;
+  var r = S.offer, sec = (typeof restoredSec === "number" && restoredSec > 0) ? Math.min(totalSec, Math.ceil(restoredSec)) : totalSec;
   S.r = r;
   try{
     localStorage.setItem("fg_driver_offer", JSON.stringify({
@@ -2973,13 +3057,20 @@ function showOfferSheet(restoredSec){
     var curOffer = S.offer ? S.offer.slice() : null;
     $("yes").disabled = true;
     $("yes").textContent = t("Accepting...");
-    var dPh = S.ph || (S.me&&S.me.phone) || "9876543210";
+    var dPh = S.ph || (S.me && S.me.phone);
+    if(!dPh){
+      acceptBusy = 0;
+      $("yes").disabled = false;
+      $("yes").textContent = t("Accept") + " Ride";
+      toast(t("Please sign in again to accept rides."));
+      return;
+    }
     api("POST","/api/ride/"+curRid+"/accept",{
       ph:dPh,
       driverId:"DRV-"+dPh.slice(-4),
       name:(S.me&&S.me.n)||"Driver Partner",
       vehicleType:(S.me&&S.me.vt)||"Sedan",
-      vehicleNumber:(S.me&&S.me.vn)||"TN 57 AZ 4821",
+      vehicleNumber:(S.me&&S.me.vn)||"",
       rating:4.8,
       coords:S.loc||{lat:10.3673,lng:77.9803},
       fare:curOffer?curOffer[3]:undefined
@@ -3010,14 +3101,14 @@ function showOfferSheet(restoredSec){
   S.tm = setInterval(function(){
     sec--;
     if($("cd")) $("cd").textContent = sec + "s";
-    if($("br")) $("br").style.width = (sec/15*100) + "%";
+    if($("br")) $("br").style.width = (sec/totalSec*100) + "%";
     if(sec<=0) declineOffer();
   },1000);
 }
 
 function callCust(){
   api("POST","/api/ride/"+S.rid+"/call",{ph:S.ph},function(r){
-    var num = (r&&r.tel) || S.cp;
+    var num = (r && (r.tel || r.customerPhone || r.maskedNumber)) || S.cp;
     if(num) location.href = "tel:" + num;
     else toast(t("Passenger contact number is masked or unavailable"));
   });
@@ -3188,7 +3279,14 @@ function trip(step, opts){
 
   if(step===1){
     if(!restored){
-      if(S.rid) api("POST","/api/ride/"+S.rid+"/arrived",{ph:S.ph},function(){});
+      if(S.rid) api("POST","/api/ride/"+S.rid+"/arrived",{ph:S.ph},function(res){
+        if(!res || res.err || !res.ok){
+          toast((res && res.error) || t("Failed to confirm arrival with server. Please retry."));
+          S.step = 0;
+          saveActiveTrip(0);
+          trip(0, { restored: true });
+        }
+      });
       S.waitSec = 300; // 5-minute Red Taxi complimentary waiting timer
       S.waitEndAt = Date.now() + 300000;
     } else if(S.waitEndAt){
@@ -3202,8 +3300,16 @@ function trip(step, opts){
   if(step===2){ sheet(""); return otpUI(); }
   if(step===4){
     if(!restored && S.rid) api("POST","/api/ride/"+S.rid+"/complete",{ph:S.ph},function(res){
-      if(res && res.ride){
-        S.tip = Number(res.tipAmount ?? res.ride.tipAmount ?? 0);
+      if(!res || res.err || !res.ok){
+        toast((res && res.error) || t("Unable to mark trip complete on server. Please retry."));
+        S.step = 3;
+        saveActiveTrip(3);
+        trip(3, { restored: true });
+        return;
+      }
+      var nextTip = res.tipAmount !== undefined ? res.tipAmount : (res.earnings && res.earnings.tipAmount !== undefined ? res.earnings.tipAmount : (res.ride && res.ride.tipAmount));
+      if(Number.isFinite(Number(nextTip))){
+        S.tip = Number(nextTip);
       }
     });
     sheet("");
@@ -3457,7 +3563,7 @@ function otpUI(){
 var NM=null, NT=null, DM=null, NCM=null, RL=null, NP=null, LR=0, trafficLayers=[];
 function clearTrafficLayers(){trafficLayers.forEach(function(l){try{NM.removeLayer(l)}catch(e){}});trafficLayers=[]}
 function hav(a,b){var R=6371,r=Math.PI/180,x=(b[0]-a[0])*r,y=(b[1]-a[1])*r,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(y/2)*Math.sin(y/2);return 2*R*Math.asin(Math.sqrt(h))}
-function nclose(){clearInterval(NT);NT=null;clearTrafficLayers();NCM=null;if(NM){try{NM.remove()}catch(e){}NM=null}if($("navv"))$("navv").remove()}
+function nclose(){clearInterval(NT);NT=null;clearTrafficLayers();NCM=null;DM=null;NBASE=null;if(NM){try{NM.remove()}catch(e){}NM=null}if($("navv"))$("navv").remove()}
 function navGo(isDrop){
   var c = isDrop ? S.dk : S.pk;
   if(!(c&&c[0]&&c[1])) c = isDrop ? [10.3812,77.9480] : [10.3644,77.9702];
@@ -3498,10 +3604,11 @@ function navGo(isDrop){
       if(!NM||!S.loc) return;
       LR=Date.now(); var a=[S.loc.lat,S.loc.lng];
       api("GET","/api/routes/directions?origin="+a[0]+","+a[1]+"&destination="+NP[0]+","+NP[1],null,function(j){
-        if(!j||!j.route||!NM){
+        if(!j||j.err||!j.route||!NM){
+          console.warn("[Driver Nav] Directions failed:", (j&&j.error)||j||"empty route");
           var d=hav(a,NP)*1.3;
-          $("neta").textContent=Math.max(2,Math.round(d/30*60))+" min";
-          $("ndist").textContent="~"+d.toFixed(1)+" km";
+          if($("neta")) $("neta").textContent=Math.max(2,Math.round(d/30*60))+" min";
+          if($("ndist")) $("ndist").textContent="~"+d.toFixed(1)+" km (approx · route unavailable)";
           return;
         }
         var rt=j.route;
@@ -3940,7 +4047,33 @@ document.addEventListener("focusin", function(e){
   }
 });
 
-window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp, getBackendBase:getBackendBase, restoreActiveTrip:restoreActiveTrip };
+var _cfgLoading = false;
+function fetchDriverConfig(force){
+  if(_cfgLoading) return;
+  if(!force && getMbTok()) return;
+  _cfgLoading = true;
+  api("GET","/api/driver/config",null,function(cfg){
+    _cfgLoading = false;
+    if(cfg && !cfg.err && cfg.mapboxToken && cfg.mapboxToken.indexOf("pk.")===0){
+      S.mapboxToken = cfg.mapboxToken;
+      try{ localStorage.setItem("fg_mapbox_tok", cfg.mapboxToken); }catch(e){}
+      if(MP){
+        if(BASE){ try{MP.removeLayer(BASE);}catch(e){} }
+        mkBase(MP,1);
+        SAT = makeSatLayer();
+        if(isSat && SAT){ try{ SAT.addTo(MP); }catch(e){} }
+      }
+      if(NM){
+        if(NBASE){ try{NM.removeLayer(NBASE);}catch(e){} }
+        mkBase(NM,0);
+      }
+    } else {
+      console.warn("[Driver Config] Failed to fetch Mapbox token:", (cfg&&cfg.error)||"missing token");
+    }
+  });
+}
+
+window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp, getBackendBase:getBackendBase, restoreActiveTrip:restoreActiveTrip, startAutoGps:startAutoGps, stopAutoGps:stopAutoGps, fetchDriverConfig:fetchDriverConfig, getMbTok:getMbTok, mapMove:mapMove };
 
 /* Android Native Back Button + App State Resume / Network Reconnect Lifecycle */
 (function initDriverLifecycle(){
@@ -3970,6 +4103,7 @@ window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp,
   }
 
   function syncDriverOnResume(){
+    if(!getMbTok()) fetchDriverConfig();
     if(!S.ph || !getDriverToken()) return;
     var sk = getDriverSocket();
     if(sk && !sk.connected){ try{ sk.connect(); }catch(e){} }
@@ -3988,7 +4122,7 @@ window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp,
       });
     }
   }catch(e){}
-  window.addEventListener("online", function(){ setDriverOfflineBanner(false); syncDriverOnResume(); });
+  window.addEventListener("online", function(){ setDriverOfflineBanner(false); if(!getMbTok()) fetchDriverConfig(); syncDriverOnResume(); });
   window.addEventListener("offline", function(){ if(S.trip && S.rid) setDriverOfflineBanner(true, "Offline — Last synced trip "+S.rid+". Reconnect to sync."); });
   document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") syncDriverOnResume(); });
 })();
@@ -4000,17 +4134,7 @@ if(!isLocalDevHost()){
 updateServerLabels();
 applyLang();
 applyStaticIcons();
-api("GET","/api/driver/config",null,function(cfg){
-  if(cfg && cfg.mapboxToken && cfg.mapboxToken.indexOf("pk.")===0){
-    S.mapboxToken = cfg.mapboxToken;
-    try{ localStorage.setItem("fg_mapbox_tok", cfg.mapboxToken); }catch(e){}
-    if(MP){
-      if(BASE){ try{MP.removeLayer(BASE);}catch(e){} }
-      mkBase(MP,1);
-      SAT = makeSatLayer();
-    }
-  }
-});
+fetchDriverConfig(true);
 })();
 </script>
 </body>

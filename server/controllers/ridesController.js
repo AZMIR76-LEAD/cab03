@@ -6,7 +6,7 @@ import { calculateFare, getAllFareEstimates } from '../services/pricingService.j
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { DispatchAlgorithmService } from '../services/dispatchAlgorithmService.js';
 import { RoutesService } from '../services/routesService.js';
-import { broadcastRideOffer, emitRideEvent, emitAdminEvent } from '../services/socketService.js';
+import { broadcastRideOffer, emitRideEvent, emitAdminEvent, isEligibleDriverForOffer, getDispatchRadiusKm } from '../services/socketService.js';
 import { PushService } from '../services/pushService.js';
 import { ApiError } from '../middleware/errorHandler.js';
 
@@ -37,7 +37,7 @@ export class RidesController {
           distanceKm = route.distanceKm;
           durationMin = route.durationMin;
         } catch (e) {
-          distanceKm = DispatchAlgorithmService.calculateHaversineDistance(oCoords, dCoords) || 1.2;
+          distanceKm = DispatchAlgorithmService.haversineDistance(oCoords, dCoords) || 1.2;
           durationMin = Math.max(4, Math.round(distanceKm * 2.8));
         }
       }
@@ -139,7 +139,7 @@ export class RidesController {
         console.warn('[RidesController] Route calculation fallback:', e.message);
       }
       if (!distanceKm || !durationMin) {
-        distanceKm = Number((DispatchAlgorithmService.calculateHaversineDistance(pickupCoords, destinationCoords) * 1.25).toFixed(2)) || 1.2;
+        distanceKm = Number((DispatchAlgorithmService.haversineDistance(pickupCoords, destinationCoords) * 1.25).toFixed(2)) || 1.2;
         durationMin = Math.max(4, Math.round(distanceKm * 2.8));
       }
 
@@ -206,14 +206,22 @@ export class RidesController {
       if (resolveInFlight) resolveInFlight(newRide);
 
       const drivers = db.get('drivers') || [];
-      const onlineDrivers = drivers.filter((d) => {
-        if (!d.isOnline) return false;
-        const driverCat = normalizeCat(d.vehicle?.category || d.vehicle?.model || d.vehicleType);
-        return !driverCat || driverCat === targetCategory;
-      });
+      const radiusKm = getDispatchRadiusKm();
+      const onlineDrivers = drivers.filter((d) =>
+        isEligibleDriverForOffer(
+          {
+            isOnline: d.isOnline,
+            kycStatus: d.kycStatus,
+            vehicleType: d.vehicle?.category || d.vehicle?.model || d.vehicleType,
+            coords: d.coords,
+          },
+          { category: targetCategory, pickupCoords },
+          radiusKm
+        )
+      );
       const hasOnlineDrivers = onlineDrivers.length > 0;
 
-      // Broadcast ride offer to real connected driver partners matching this vehicle category
+      // Broadcast ride offer to real connected driver partners matching this vehicle category & radius
       broadcastRideOffer({
         offerId: 'OFFER-' + Math.floor(1000 + Math.random() * 9000),
         tripId: rideId,
@@ -230,6 +238,7 @@ export class RidesController {
         distanceKm,
         pickupCoords,
         destinationCoords,
+        customerCoords: newRide.telematics?.customerCoords || null,
         riderName: newRide.riderName,
         riderPhone: newRide.riderPhone,
         timeoutSeconds: 30,
@@ -282,7 +291,7 @@ export class RidesController {
     let activeRide = null;
     let terminalStatus = null;
     if (rideId) {
-      const candidate = db.getActiveRide(rideId);
+      const candidate = (await db.hydrateActiveRide(rideId)) || db.getActiveRide(rideId);
       if (candidate && candidate.userId && candidate.userId !== currentUser.id) {
         throw new ApiError('Forbidden: you cannot access another passenger ride.', 403);
       }

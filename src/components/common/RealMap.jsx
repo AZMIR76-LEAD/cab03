@@ -141,6 +141,7 @@ export default function RealMap({
   interactive = true,
   onLocationSelect = null,
   onMapClick = null,
+  onMapMoveEnd = null,
   className = '',
   safeTop = false,
   compact = false,
@@ -153,11 +154,16 @@ export default function RealMap({
   const routeLayersRef = useRef([]);
   const onLocationSelectRef = useRef(onLocationSelect);
   const onMapClickRef = useRef(onMapClick);
+  const onMapMoveEndRef = useRef(onMapMoveEnd);
+  const userMovedRef = useRef(false);
   useEffect(() => { onLocationSelectRef.current = onLocationSelect; }, [onLocationSelect]);
   useEffect(() => { onMapClickRef.current = onMapClick; }, [onMapClick]);
+  useEffect(() => { onMapMoveEndRef.current = onMapMoveEnd; }, [onMapMoveEnd]);
 
   const [mapStyle, setMapStyle] = useState('voyager'); // 'voyager' | 'dark'
   const [routeMeta, setRouteMeta] = useState(null);
+  const [tileFallback, setTileFallback] = useState(false);
+  const [routeError, setRouteError] = useState('');
   const mapboxToken = (import.meta.env?.VITE_MAPBOX_ACCESS_TOKEN || '').trim();
 
   // Default coordinate resolutions
@@ -187,6 +193,19 @@ export default function RealMap({
           onLocationSelectRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
         } else if (onMapClickRef.current) {
           onMapClickRef.current();
+        }
+      });
+
+      // User drag -> moveend callback (guarded so programmatic setView/fitBounds never loops)
+      map.on('dragstart', () => {
+        userMovedRef.current = true;
+      });
+      map.on('moveend', () => {
+        if (!userMovedRef.current) return;
+        userMovedRef.current = false;
+        if (onMapMoveEndRef.current) {
+          const center = map.getCenter();
+          onMapMoveEndRef.current({ lat: center.lat, lng: center.lng });
         }
       });
     }
@@ -236,10 +255,20 @@ export default function RealMap({
       }).addTo(map);
 
       if (useMapbox) {
-        layer.on('tileerror', () => {
+        setTileFallback(false);
+        layer.on('tileerror', (ev) => {
           errors += 1;
-          if (errors >= 3) mountTileLayer(true);
+          if (errors >= 3) {
+            console.warn('[RealMap] Mapbox tile errors reached threshold; falling back to OpenStreetMap tiles.', ev?.error || ev?.tile?.src || '');
+            setTileFallback(true);
+            mountTileLayer(true);
+          }
         });
+      } else if (useFallback) {
+        setTileFallback(true);
+      } else {
+        console.warn('[RealMap] Mapbox token missing; using OpenStreetMap fallback tiles.');
+        setTileFallback(true);
       }
       tileLayerRef.current = layer;
     };
@@ -319,12 +348,22 @@ export default function RealMap({
       }).addTo(map);
       routeLayersRef.current.push(previewLine);
 
+      setRouteError('');
       fetch(
         `${getServerBase()}/api/routes/directions?origin=${pickup[0]},${pickup[1]}&destination=${destination[0]},${destination[1]}`
       )
-        .then((r) => (r.ok ? r.json() : null))
+        .then(async (r) => {
+          if (!r.ok) {
+            throw new Error(`Directions HTTP ${r.status}`);
+          }
+          return r.json();
+        })
         .then((data) => {
-          if (cancelled || !data?.route || !mapInstanceRef.current) return;
+          if (cancelled || !mapInstanceRef.current) return;
+          if (!data?.route) {
+            throw new Error('Empty route response');
+          }
+          setRouteError('');
           const rt = data.route;
           const metaPayload = {
             distanceKm: rt.distanceKm,
@@ -359,7 +398,11 @@ export default function RealMap({
           }
           map.fitBounds(L.latLngBounds(allPts), { padding: [44, 44], maxZoom: 16 });
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelled) return;
+          console.warn('[RealMap] Directions fetch failed:', err?.message || err);
+          setRouteError('Route unavailable · approx preview');
+        });
 
       const bounds = L.latLngBounds([pickup, destination, [currentDriverPos[0], currentDriverPos[1]]]);
       map.fitBounds(bounds, { padding: [44, 44], maxZoom: 16 });
@@ -536,9 +579,13 @@ export default function RealMap({
             gap: '6px',
           }}
         >
-          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10B981', display: 'inline-block', boxShadow: '0 0 6px #10B981' }} />
+          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: routeError || tileFallback ? '#F59E0B' : '#10B981', display: 'inline-block', boxShadow: routeError || tileFallback ? '0 0 6px #F59E0B' : '0 0 6px #10B981' }} />
           <span style={{ fontSize: '11px', fontWeight: 700, color: '#1E293B' }}>
-            {routeMeta ? `${routeMeta.durationMin} min · ${routeMeta.distanceKm} km` : (mapboxToken.startsWith('pk.') ? 'Mapbox Live' : 'Dindigul Live GPS')}
+            {routeError
+              ? routeError
+              : routeMeta
+                ? `${routeMeta.durationMin} min · ${routeMeta.distanceKm} km${tileFallback ? ' · Fallback tiles' : ''}`
+                : (mapboxToken.startsWith('pk.') && !tileFallback ? 'Mapbox Live' : 'Fallback map tiles')}
           </span>
         </div>
       )}

@@ -34,6 +34,7 @@ export default function DriverChatDrawer({
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
+  const [chatError, setChatError] = useState('');
   const messagesEndRef = useRef(null);
 
   const quickChips = [
@@ -64,6 +65,7 @@ export default function DriverChatDrawer({
       .then((res) => {
         if (!mounted || !res?.messages) return;
         setIsLiveSynced(true);
+        setChatError('');
         if (res.messages.length > 0) {
           setMessages(
             res.messages.map((m) => ({
@@ -78,7 +80,11 @@ export default function DriverChatDrawer({
           );
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!mounted) return;
+        setIsLiveSynced(false);
+        setChatError(err?.message || 'Unable to load trip messages. Check connection.');
+      });
 
     const unbind = socketService.on('ride:chat_message', (msg) => {
       if (!msg || (msg.rideId && msg.rideId !== rideId)) return;
@@ -102,20 +108,27 @@ export default function DriverChatDrawer({
 
   if (!isOpen) return null;
 
-  const handleSend = async (textToSend = null) => {
+  const handleSend = async (textToSend = null, retryId = null) => {
     const text = (textToSend || inputText).trim();
     if (!text) return;
 
-    const tempId = `local-${Date.now()}`;
+    const tempId = retryId || `local-${Date.now()}`;
     const userMsg = {
       id: tempId,
       sender: 'user',
       text,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      failed: false,
+      error: '',
     };
 
-    setMessages((prev) => [...prev, userMsg]);
-    if (!textToSend) setInputText('');
+    if (retryId) {
+      setMessages((prev) => prev.map((m) => (m.id === retryId ? userMsg : m)));
+    } else {
+      setMessages((prev) => [...prev, userMsg]);
+      if (!textToSend) setInputText('');
+    }
+    setChatError('');
 
     if (rideId) {
       try {
@@ -124,19 +137,26 @@ export default function DriverChatDrawer({
           senderName: passengerName,
           text,
         });
-        if (res?.message?.id) {
-          setIsLiveSynced(true);
-          setMessages((prev) =>
-            prev.map((m) => (m.id === tempId ? { ...m, id: res.message.id } : m))
-          );
+        if (!res?.message?.id) {
+          throw new Error(res?.error || 'Message was not confirmed by server.');
         }
-        return;
+        setIsLiveSynced(true);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, id: res.message.id, failed: false, error: '' } : m))
+        );
       } catch (err) {
-        console.warn('[DriverChatDrawer] Real chat send failed, keeping local message:', err.message);
+        const errMsg = err?.message || 'Delivery failed. Tap to retry.';
+        console.warn('[DriverChatDrawer] Real chat send failed:', errMsg);
+        setIsLiveSynced(false);
+        setChatError('Message failed to send. Check your connection and retry.');
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, failed: true, error: errMsg } : m))
+        );
       }
+      return;
     }
 
-    // Fallback reply only when no live backend rideId is attached
+    // Simulated reply only when no live backend rideId is attached (preview mode)
     setIsTyping(true);
     setTimeout(() => {
       setIsTyping(false);
@@ -341,6 +361,12 @@ export default function DriverChatDrawer({
             </span>
           </div>
 
+          {chatError && (
+            <div role="alert" style={{ fontSize: '11.5px', fontWeight: 700, color: '#B91C1C', backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '10px', padding: '7px 10px', textAlign: 'center' }}>
+              {chatError}
+            </div>
+          )}
+
           {messages.map((m) => {
             const isUser = m.sender === 'user';
             return (
@@ -359,7 +385,7 @@ export default function DriverChatDrawer({
                     borderRadius: '16px',
                     borderBottomRightRadius: isUser ? '4px' : '16px',
                     borderBottomLeftRadius: isUser ? '16px' : '4px',
-                    backgroundColor: isUser ? '#5427A8' : '#FFFFFF',
+                    backgroundColor: isUser ? (m.failed ? '#B91C1C' : '#5427A8') : '#FFFFFF',
                     color: isUser ? '#FFFFFF' : '#24153F',
                     fontSize: '13.5px',
                     lineHeight: '1.45',
@@ -378,13 +404,25 @@ export default function DriverChatDrawer({
                     alignItems: 'center',
                     gap: '4px',
                     fontSize: '10px',
-                    color: '#8A7A9E',
+                    color: m.failed ? '#B91C1C' : '#8A7A9E',
                     marginTop: '3px',
                     padding: '0 4px',
                   }}
                 >
-                  <span>{m.time}</span>
-                  {isUser && <CheckCheck size={13} color="#5427A8" />}
+                  {m.failed ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSend(m.text, m.id)}
+                      style={{ background: 'none', border: 'none', padding: 0, color: '#B91C1C', fontWeight: 800, fontSize: '10.5px', cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      Not sent · Tap to retry
+                    </button>
+                  ) : (
+                    <>
+                      <span>{m.time}</span>
+                      {isUser && <CheckCheck size={13} color="#5427A8" />}
+                    </>
+                  )}
                 </div>
               </div>
             );

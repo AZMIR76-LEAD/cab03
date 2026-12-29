@@ -474,6 +474,7 @@ class DatabaseManager {
         );
 
         ALTER TABLE users ALTER COLUMN wallet_balance SET DEFAULT 0.00;
+        ALTER TABLE rides ADD COLUMN IF NOT EXISTS payload JSONB DEFAULT '{}'::jsonb;
         UPDATE users SET wallet_balance = 0.00 WHERE (wallet_balance = 250.00 OR wallet_balance = 195.00) AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id AND transactions.type = 'credit');
 
         CREATE INDEX IF NOT EXISTS idx_rides_user_id ON rides(user_id);
@@ -853,11 +854,12 @@ class DatabaseManager {
         }));
       }
 
-      // Load rides
+      // Load rides & hydrate non-terminal active rides into memory
       const ridesRes = await this.pgPool.query('SELECT * FROM rides ORDER BY created_at DESC LIMIT 50');
       if (ridesRes.rows.length > 0) {
         this.data.rides = ridesRes.rows.map(row => ({
           id: row.id,
+          userId: row.user_id,
           date: new Date(row.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
           status: row.status,
           category: row.category || 'FG DRIVO Sedan',
@@ -873,6 +875,21 @@ class DatabaseManager {
           ratingGiven: row.rating_given,
           paymentMethod: row.payment_method,
         }));
+      }
+
+      const activePgRes = await this.pgPool.query(
+        `SELECT * FROM rides WHERE LOWER(COALESCE(status, '')) NOT IN ('cancelled') ORDER BY updated_at DESC LIMIT 100`
+      );
+      if (!this.data.activeRides) this.data.activeRides = {};
+      if (activePgRes.rows.length > 0) {
+        activePgRes.rows.forEach((row) => {
+          const mapped = this.mapPgRowToActiveRide(row);
+          if (!mapped) return;
+          const st = String(mapped.status || '').toLowerCase();
+          if (st === 'cancelled') return;
+          if (st === 'completed' && mapped.paymentStatus === 'Paid') return;
+          this.data.activeRides[mapped.id] = mapped;
+        });
       }
 
       // Load transactions
@@ -1139,23 +1156,76 @@ class DatabaseManager {
     }
   }
 
+  mapPgRowToActiveRide(row) {
+    if (!row || !row.id) return null;
+    const base = row.payload && typeof row.payload === 'object' ? { ...row.payload } : {};
+    return {
+      ...base,
+      id: row.id,
+      userId: base.userId || row.user_id || null,
+      status: row.status || base.status || 'finding_driver',
+      pickup: base.pickup || row.pickup_name || 'Pickup',
+      pickupCoords: base.pickupCoords || row.pickup_coords || { lat: 10.3673, lng: 77.9803 },
+      destination: base.destination || row.drop_name || 'Destination',
+      destinationCoords: base.destinationCoords || row.drop_coords || { lat: 10.3812, lng: 77.9480 },
+      fare: Number.isFinite(Number(row.fare)) ? Number(row.fare) : (Number(base.fare) || 0),
+      paymentMethod: base.paymentMethod || row.payment_method || 'Cash',
+      otp: base.otp || row.otp || null,
+      distance: base.distance || row.distance || undefined,
+      duration: base.duration || row.duration || undefined,
+      category: base.category || row.category || 'FG DRIVO Sedan',
+      driver: base.driver || (row.driver_id || row.driver_name ? {
+        id: row.driver_id || null,
+        name: row.driver_name || 'Driver Partner',
+        vehicle: { model: row.vehicle_info || 'Sedan' },
+      } : null),
+      ratingGiven: row.rating_given ?? base.ratingGiven ?? null,
+    };
+  }
+
+  async hydrateActiveRide(rideId) {
+    if (!rideId) return null;
+    const existing = this.data.activeRides?.[rideId];
+    if (existing) return existing;
+    if (!this.pgPool || !this.isPostgresConnected) return null;
+    try {
+      const res = await this.pgPool.query('SELECT * FROM rides WHERE id = $1 LIMIT 1', [rideId]);
+      if (!res.rows || res.rows.length === 0) return null;
+      const mapped = this.mapPgRowToActiveRide(res.rows[0]);
+      if (!mapped) return null;
+      if (!this.data.activeRides) this.data.activeRides = {};
+      const st = String(mapped.status || '').toLowerCase();
+      if (st !== 'cancelled' && !(st === 'completed' && mapped.paymentStatus === 'Paid')) {
+        this.data.activeRides[mapped.id] = mapped;
+      }
+      return mapped;
+    } catch (err) {
+      console.warn('[PostgreSQL Engine] hydrateActiveRide warning:', err.message);
+      return null;
+    }
+  }
+
   async syncRideToPostgres(ride) {
     if (!this.pgPool || !this.isPostgresConnected || !ride) return;
     try {
       await this.pgPool.query(
-        `INSERT INTO rides (id, user_id, driver_id, pickup_name, pickup_coords, drop_name, drop_coords, fare, status, payment_method, otp, distance, duration, category, driver_name, vehicle_info, rating_given, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, CURRENT_TIMESTAMP)
+        `INSERT INTO rides (id, user_id, driver_id, pickup_name, pickup_coords, drop_name, drop_coords, fare, status, payment_method, otp, distance, duration, category, driver_name, vehicle_info, rating_given, payload, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CURRENT_TIMESTAMP)
          ON CONFLICT (id) DO UPDATE SET
+           user_id = COALESCE(EXCLUDED.user_id, rides.user_id),
+           driver_id = COALESCE(EXCLUDED.driver_id, rides.driver_id),
            status = EXCLUDED.status,
            fare = EXCLUDED.fare,
            payment_method = EXCLUDED.payment_method,
+           otp = COALESCE(EXCLUDED.otp, rides.otp),
            driver_name = EXCLUDED.driver_name,
            vehicle_info = EXCLUDED.vehicle_info,
            rating_given = EXCLUDED.rating_given,
+           payload = EXCLUDED.payload,
            updated_at = CURRENT_TIMESTAMP`,
         [
           ride.id,
-          this.data.user?.id || 'USR-1001',
+          ride.userId || this.data.user?.id || null,
           ride.driver?.id || ride.driverId || null,
           ride.pickup || 'Pickup',
           JSON.stringify(ride.pickupCoords || {}),
@@ -1168,9 +1238,10 @@ class DatabaseManager {
           ride.distance || `${ride.distanceKm || 0} km`,
           ride.duration || `${ride.durationMin || 0} mins`,
           ride.category || 'FG DRIVO Sedan',
-          ride.driver?.name || ride.driver || 'Captain',
-          ride.driver?.vehicle?.model || ride.vehicle || 'Vehicle',
-          ride.ratingGiven || null
+          (typeof ride.driver === 'object' ? ride.driver?.name : ride.driver) || null,
+          (typeof ride.driver === 'object' ? ride.driver?.vehicle?.model : ride.vehicle) || null,
+          ride.ratingGiven || null,
+          JSON.stringify(ride)
         ]
       );
     } catch (err) {
@@ -2222,6 +2293,10 @@ class DatabaseManager {
       if (this.data.activeRide) return this.data.activeRide;
       const all = Object.values(this.data.activeRides);
       return all.length > 0 ? all[0] : null;
+    }
+    if (this.pgPool && this.isPostgresConnected) {
+      // Warm memory asynchronously for subsequent sync callers; async endpoints await hydrateActiveRide()
+      this.hydrateActiveRide(rideId).catch(() => {});
     }
     return null;
   }

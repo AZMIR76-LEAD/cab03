@@ -84,11 +84,13 @@ export const DeviceLocation = {
       lastKnownPosition = result;
       return result;
     } catch (err) {
-      console.warn('[DeviceLocation] Failed to get GPS fix, using fallback:', err.message);
+      const errorCode = err?.code ?? null;
+      const errorMessage = err?.message || 'Unable to get GPS fix';
+      console.warn('[DeviceLocation] Failed to get GPS fix, using fallback:', errorMessage);
       if (lastKnownPosition) {
-        return { ...lastKnownPosition, isCached: true };
+        return { ...lastKnownPosition, isCached: true, errorCode, errorMessage };
       }
-      return DEFAULT_FALLBACK_LOCATION;
+      return { ...DEFAULT_FALLBACK_LOCATION, errorCode, errorMessage };
     }
   },
 
@@ -173,31 +175,20 @@ export const DeviceLocation = {
       }
     }
 
-    // 2. Backend Mapbox / Nominatim reverse geocode proxy
+    // 2. Backend Mapbox / Nominatim reverse geocode proxy (server-side handles Nominatim User-Agent safely)
     try {
       const proxyRes = await fetch(`${getServerBase()}/api/routes/reverse-geocode?lat=${latitude}&lng=${longitude}`);
       if (proxyRes.ok) {
         const proxyData = await proxyRes.json();
         if (proxyData?.address) return proxyData.address;
+        console.warn('[DeviceLocation] Reverse geocode proxy returned empty address.');
+      } else {
+        console.warn(`[DeviceLocation] Reverse geocode proxy HTTP ${proxyRes.status}`);
       }
-    } catch {
-      // fall through
+    } catch (err) {
+      console.warn('[DeviceLocation] Reverse geocode proxy failed:', err?.message || err);
     }
 
-    // 3. Direct OpenStreetMap Nominatim fallback
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`;
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'FGDrivo-Android-App/1.0' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.display_name || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-      }
-    } catch {
-      // ignore
-    }
-
-    return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+    return `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}`;
   },
 };

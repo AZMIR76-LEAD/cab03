@@ -6,18 +6,35 @@ export class DriversController {
   static getNearby(req, res) {
     const drivers = db.get('drivers') || [];
 
-    // Realistic telematics drift simulation (smooth micro-movements on city roads)
+    // Preserve real geographic { lat, lng } coords; only jitter legacy { x, y } demo coordinates
     const jittered = drivers.map((driver) => {
-      const deltaX = (Math.random() * 0.4 - 0.2);
-      const deltaY = (Math.random() * 0.4 - 0.2);
-      const newX = Math.min(Math.max(driver.coords.x + deltaX, CITY_INFO.bounds.minX), CITY_INFO.bounds.maxX);
-      const newY = Math.min(Math.max(driver.coords.y + deltaY, CITY_INFO.bounds.minY), CITY_INFO.bounds.maxY);
-
+      const c = driver?.coords || {};
+      const lat = Number(c.lat);
+      const lng = Number(c.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        return {
+          ...driver,
+          coords: { lat, lng },
+        };
+      }
+      if (Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.y))) {
+        const deltaX = (Math.random() * 0.4 - 0.2);
+        const deltaY = (Math.random() * 0.4 - 0.2);
+        const newX = Math.min(Math.max(Number(c.x) + deltaX, CITY_INFO.bounds.minX), CITY_INFO.bounds.maxX);
+        const newY = Math.min(Math.max(Number(c.y) + deltaY, CITY_INFO.bounds.minY), CITY_INFO.bounds.maxY);
+        return {
+          ...driver,
+          coords: {
+            x: parseFloat(newX.toFixed(2)),
+            y: parseFloat(newY.toFixed(2)),
+          },
+        };
+      }
       return {
         ...driver,
         coords: {
-          x: parseFloat(newX.toFixed(2)),
-          y: parseFloat(newY.toFixed(2)),
+          lat: CITY_INFO.centerCoords.lat,
+          lng: CITY_INFO.centerCoords.lng,
         },
       };
     });

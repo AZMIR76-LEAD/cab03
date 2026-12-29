@@ -321,7 +321,7 @@ router.post('/:rideId/complete', requireDriver, (req, res) => {
     body: `Total fare ₹${activeRide.fare}. Thank you for riding with FG DRIVO!`,
     data: { rideId: activeRide.id, status: activeRide.status },
   }).catch(() => {});
-  res.json({ ok: 1, success: true, status: 'completed', rideId, earnings: summary });
+  res.json({ ok: 1, success: true, status: 'completed', rideId, tipAmount: summary.tipAmount, earnings: summary });
 });
 
 // Create ride payment order (Razorpay in prod when configured, or explicit Test Gateway in dev/test)
@@ -594,7 +594,13 @@ router.post('/:rideId/call', (req, res) => {
   if (!activeRide || !isRideParticipant(activeRide, req.auth)) {
     return res.status(403).json({ ok: 0, success: false, error: 'Forbidden: ride access denied.' });
   }
-  res.json({ ok: 1, success: true, maskedNumber: '+91 451 240 9988', customerPhone: activeRide.riderPhone || '' });
+  res.json({
+    ok: 1,
+    success: true,
+    tel: activeRide.riderPhone || '+91 451 240 9988',
+    maskedNumber: '+91 451 240 9988',
+    customerPhone: activeRide.riderPhone || '',
+  });
 });
 
 // Real-time two-way ride chat (Participants only)

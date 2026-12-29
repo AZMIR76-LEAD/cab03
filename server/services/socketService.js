@@ -3,6 +3,7 @@ import { Server } from 'socket.io';
 import { db } from '../db.js';
 import { appConfig } from '../config/appConfig.js';
 import { verifyToken, normalizePhone10 } from './securityService.js';
+import { DispatchAlgorithmService } from './dispatchAlgorithmService.js';
 
 let ioInstance = null;
 
@@ -107,18 +108,30 @@ export function initSocketServer(httpServer) {
         socket.emit('socket:error', { error: 'Forbidden: driver token required.' });
         return;
       }
-      socket.join('drivers');
       const cleanPhone = normalizePhone10(auth.phone || auth.sub);
       if (cleanPhone) socket.join(`driver:${cleanPhone}`);
       const driverId = `DRV-${cleanPhone.slice(-4) || '8821'}`;
       const kyc = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
-      const isKycBlocked = kyc && (kyc.status === 'rejected' || kyc.status === 'suspended');
+      const isKycBlocked = Boolean(kyc && (kyc.status === 'rejected' || kyc.status === 'suspended'));
+      const isOnline = !isKycBlocked && data?.isOnline !== false;
+      const coords =
+        data?.coords &&
+        Number.isFinite(Number(data.coords.lat)) &&
+        Number.isFinite(Number(data.coords.lng))
+          ? { lat: Number(data.coords.lat), lng: Number(data.coords.lng) }
+          : { lat: 10.3673, lng: 77.9803 };
+
+      if (isOnline) socket.join('drivers');
+      else socket.leave('drivers');
 
       socket.driverData = {
         driverId,
         phone: cleanPhone,
         vehicleType: data?.vehicleType || kyc?.D?.city?.vt || 'sedan',
         name: kyc?.D?.prof?.name || 'Driver Partner',
+        kycStatus: kyc?.status || 'draft',
+        isOnline,
+        coords,
       };
 
       const drivers = db.get('drivers') || [];
@@ -134,9 +147,9 @@ export function initSocketServer(httpServer) {
           category: String(data?.vehicleType || kyc?.D?.city?.vt || 'sedan').toLowerCase(),
           licensePlate: kyc?.D?.city?.vn || 'TN 57',
         },
-        coords: data?.coords || { lat: 10.3673, lng: 77.9803 },
+        coords,
         kycStatus: kyc?.status || 'draft',
-        isOnline: !isKycBlocked && data?.isOnline !== false,
+        isOnline,
         socketId: socket.id,
       };
 
@@ -202,14 +215,35 @@ export function initSocketServer(httpServer) {
       }
     });
 
-    socket.on('driver:status', (data) => {
+    socket.on('driver:status', async (data) => {
       if (auth.role !== 'driver') return;
       const cleanPhone = normalizePhone10(auth.phone || auth.sub);
       const driverId = `DRV-${cleanPhone.slice(-4)}`;
+      const kyc = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
+      const isKycBlocked = Boolean(kyc && (kyc.status === 'rejected' || kyc.status === 'suspended'));
+      const nextOnline = !isKycBlocked && Boolean(data?.isOnline);
+      const nextCoords =
+        data?.coords &&
+        Number.isFinite(Number(data.coords.lat)) &&
+        Number.isFinite(Number(data.coords.lng))
+          ? { lat: Number(data.coords.lat), lng: Number(data.coords.lng) }
+          : socket.driverData?.coords;
+
+      socket.driverData = {
+        ...(socket.driverData || { driverId, phone: cleanPhone }),
+        kycStatus: kyc?.status || socket.driverData?.kycStatus || 'draft',
+        isOnline: nextOnline,
+        ...(nextCoords ? { coords: nextCoords } : {}),
+      };
+      if (nextOnline) socket.join('drivers');
+      else socket.leave('drivers');
+
       const drivers = db.get('drivers') || [];
       const dIdx = drivers.findIndex((d) => d.id === driverId || normalizePhone10(d.phone) === cleanPhone);
       if (dIdx >= 0) {
-        drivers[dIdx].isOnline = Boolean(data?.isOnline);
+        drivers[dIdx].isOnline = nextOnline;
+        if (kyc?.status) drivers[dIdx].kycStatus = kyc.status;
+        if (nextCoords) drivers[dIdx].coords = nextCoords;
         db.set('drivers', drivers);
       }
     });
@@ -263,8 +297,15 @@ export function emitDriverTelemetry(rideId, telemetry = {}) {
   });
 }
 
-export function broadcastRideOffer(offerData) {
-  if (!ioInstance) return;
+export function getDispatchRadiusKm() {
+  const raw = Number(process.env.DISPATCH_RADIUS_KM);
+  return Number.isFinite(raw) && raw > 0 ? raw : 15;
+}
+
+export function isEligibleDriverForOffer(driverData, offerData = {}, radiusKm = getDispatchRadiusKm()) {
+  if (!driverData || driverData.isOnline !== true) return false;
+  const kycStatus = String(driverData.kycStatus || '').toLowerCase();
+  if (kycStatus === 'rejected' || kycStatus === 'suspended') return false;
 
   const normalizeCat = (cat) => {
     if (!cat) return '';
@@ -278,26 +319,39 @@ export function broadcastRideOffer(offerData) {
   };
 
   const offerCat = normalizeCat(offerData.category || offerData.vehicleType || offerData.categoryName);
+  const driverVt = normalizeCat(
+    driverData.vehicleType ||
+    driverData.vehicle?.category ||
+    driverData.vehicle?.model
+  );
+  if (offerCat && driverVt && driverVt !== offerCat) return false;
+
+  const pLat = Number(offerData.pickupCoords?.lat);
+  const pLng = Number(offerData.pickupCoords?.lng);
+  const dLat = Number(driverData.coords?.lat);
+  const dLng = Number(driverData.coords?.lng);
+  if (Number.isFinite(pLat) && Number.isFinite(pLng) && Number.isFinite(dLat) && Number.isFinite(dLng)) {
+    const distKm = DispatchAlgorithmService.haversineDistance(
+      { lat: pLat, lng: pLng },
+      { lat: dLat, lng: dLng }
+    );
+    if (Number.isFinite(distKm) && distKm > radiusKm) return false;
+  }
+  return true;
+}
+
+export function broadcastRideOffer(offerData) {
+  if (!ioInstance) return { matchedCount: 0 };
+  const radiusKm = getDispatchRadiusKm();
   let matchedCount = 0;
 
   ioInstance.sockets.sockets.forEach((s) => {
-    if (s.rooms.has('drivers')) {
-      const driverVt = normalizeCat(
-        s.driverData?.vehicleType ||
-        s.driverData?.vehicle?.category ||
-        s.driverData?.vehicle?.model
-      );
-
-      // Category matching filter: If both offer category and driver vehicle type are defined, match them
-      if (offerCat && driverVt && driverVt !== offerCat) {
-        console.log(`\x1b[33m[Dispatch Gateway]\x1b[0m Skipping offer ${offerData.offerId} (${offerCat}) for driver ${s.driverData?.name || s.id} (${driverVt})`);
-        return;
-      }
-
-      s.emit('ride:offer_broadcast', offerData);
-      matchedCount++;
-    }
+    if (!s.rooms.has('drivers')) return;
+    if (!isEligibleDriverForOffer(s.driverData, offerData, radiusKm)) return;
+    s.emit('ride:offer_broadcast', offerData);
+    matchedCount++;
   });
 
-  console.log(`\x1b[32m[Dispatch Gateway]\x1b[0m Offer ${offerData.offerId} (${offerCat || 'all'}) sent to ${matchedCount} matching driver socket(s).`);
+  console.log(`\x1b[32m[Dispatch Gateway]\x1b[0m Offer ${offerData.offerId} (${offerData.category || 'all'}, <=${radiusKm}km) sent to ${matchedCount} matching driver socket(s).`);
+  return { matchedCount };
 }

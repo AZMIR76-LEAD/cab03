@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db.js';
-import { CITY_INFO, RIDE_STATUSES, SUPPORT_INFO, DRIVER_COMMISSION_RATE, findActiveRideForDriver, computeDriverEarningsSummary } from '../config/constants.js';
+import { CITY_INFO, RIDE_STATUSES, SUPPORT_INFO, DRIVER_COMMISSION_RATE, ACTIVE_DRIVER_TRIP_STATUSES, findActiveRideForDriver, computeDriverEarningsSummary } from '../config/constants.js';
 import { emitRideEvent, emitDriverTelemetry, emitAdminEvent } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { SMSService } from '../services/smsService.js';
@@ -355,8 +355,11 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
   const existing = cleanPh ? await db.getDriverRegistration(cleanPh) : null;
   const isKycBlocked = existing && (existing.status === 'rejected' || existing.status === 'suspended');
 
-  if (lat && lng) {
-    driverOnlineState.coords = { lat: Number(lat), lng: Number(lng) };
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  const hasCoords = lat !== undefined && lat !== null && lat !== '' && lng !== undefined && lng !== null && lng !== '' && Number.isFinite(latNum) && Number.isFinite(lngNum);
+  if (hasCoords) {
+    driverOnlineState.coords = { lat: latNum, lng: lngNum };
     // Push live telemetry immediately to any in-flight ride assigned to this driver
     const activeRide = findActiveRideForDriver(db.getAllActiveRides(), cleanPh);
     if (activeRide) {
@@ -364,8 +367,8 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
       activeRide.telematics = {
         ...activeRide.telematics,
         driverCoords: {
-          lat: Number(lat),
-          lng: Number(lng),
+          lat: latNum,
+          lng: lngNum,
           heading,
           updatedAt: new Date().toISOString(),
         },
@@ -390,7 +393,7 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
     if (dIdx >= 0) {
       drivers[dIdx].isOnline = isKycBlocked ? false : requestedOnline;
       if (isKycBlocked) drivers[dIdx].kycStatus = existing.status;
-      if (lat && lng) drivers[dIdx].coords = { lat, lng };
+      if (hasCoords) drivers[dIdx].coords = { lat: latNum, lng: lngNum };
       if (name) drivers[dIdx].name = name;
       if (normVt) {
         drivers[dIdx].vehicle = {
@@ -413,7 +416,7 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
           category: String(normVt || 'all').toLowerCase(),
           licensePlate: vn || existing?.D?.city?.vn || 'TN 57 AZ 4821',
         },
-        coords: lat && lng ? { lat, lng } : { lat: 10.3673, lng: 77.9803 },
+        coords: hasCoords ? { lat: latNum, lng: lngNum } : { lat: 10.3673, lng: 77.9803 },
         kycStatus: existing?.status || 'approved',
         isOnline: true,
       });
@@ -445,22 +448,13 @@ router.get('/:phone/active-ride', requireDriver, requireSelfPhone('phone'), asyn
     .slice()
     .sort((a, b) => new Date(b?.updatedAt || b?.createdAt || 0).getTime() - new Date(a?.updatedAt || a?.createdAt || 0).getTime());
 
-  const activeStatuses = new Set([
-    RIDE_STATUSES.DRIVER_ASSIGNED,
-    'accepted',
-    RIDE_STATUSES.DRIVER_ARRIVED,
-    RIDE_STATUSES.TRIP_STARTED,
-    RIDE_STATUSES.TRIP_IN_PROGRESS,
-    'in_progress',
-  ]);
-
   const match = allRides.find((r) => {
     if (!r) return false;
     const isThisDriver =
       (cleanPhone && r.driver?.phone && String(r.driver.phone).replace(/\D/g, '').slice(-10) === cleanPhone) ||
       (driverId && r.driver?.id === driverId);
     if (!isThisDriver) return false;
-    if (activeStatuses.has(r.status)) return true;
+    if (ACTIVE_DRIVER_TRIP_STATUSES.has(String(r.status || '').toLowerCase())) return true;
     if (r.status === RIDE_STATUSES.COMPLETED && r.paymentStatus !== 'Paid') return true;
     return false;
   });
@@ -468,6 +462,35 @@ router.get('/:phone/active-ride', requireDriver, requireSelfPhone('phone'), asyn
   if (!match) {
     const reqRideId = String(req.query.rideId || '').trim();
     if (reqRideId) {
+      const hydrated = await db.hydrateActiveRide(reqRideId);
+      if (hydrated) {
+        const assignedPhone = normalizePhone10(hydrated.driver?.phone || hydrated.driverPhone);
+        const isThisDriver = (cleanPhone && assignedPhone === cleanPhone) || (driverId && hydrated.driver?.id === driverId);
+        if (isThisDriver && (ACTIVE_DRIVER_TRIP_STATUSES.has(String(hydrated.status || '').toLowerCase()) || (hydrated.status === RIDE_STATUSES.COMPLETED && hydrated.paymentStatus !== 'Paid'))) {
+          return res.json({
+            success: true,
+            ride: {
+              id: hydrated.id,
+              status: hydrated.status,
+              pickup: hydrated.pickup || 'Pickup',
+              drop: hydrated.destination || 'Destination',
+              km: parseFloat(hydrated.distanceKm || hydrated.distance) || 5,
+              fare: hydrated.fare || 180,
+              tipAmount: Number(hydrated.tipAmount) || 0,
+              rn: hydrated.riderName || 'Customer',
+              cp: hydrated.riderPhone || '',
+              plat: Number.isFinite(Number(hydrated.pickupCoords?.lat)) ? Number(hydrated.pickupCoords.lat) : 10.3673,
+              plng: Number.isFinite(Number(hydrated.pickupCoords?.lng)) ? Number(hydrated.pickupCoords.lng) : 77.9803,
+              dlat: Number.isFinite(Number(hydrated.destinationCoords?.lat)) ? Number(hydrated.destinationCoords.lat) : 10.3812,
+              dlng: Number.isFinite(Number(hydrated.destinationCoords?.lng)) ? Number(hydrated.destinationCoords.lng) : 77.948,
+              customerCoords: hydrated.telematics?.customerCoords || null,
+              paymentStatus: hydrated.paymentStatus || 'Pending',
+              arrivedAt: hydrated.arrivedAt || null,
+              startedAt: hydrated.startedAt || null,
+            },
+          });
+        }
+      }
       const legacyRides = Array.isArray(db.get('rides')) ? db.get('rides') : [];
       const historyRides = Array.isArray(db.get('rideHistory')) ? db.get('rideHistory') : [];
       const archived = [...allRides, ...historyRides, ...legacyRides].find((r) => {
@@ -587,6 +610,8 @@ router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req,
         plng: targetRide.pickupCoords?.lng || 77.9803,
         dlat: targetRide.destinationCoords?.lat || 10.2833,
         dlng: targetRide.destinationCoords?.lng || 77.9167,
+        customerCoords: targetRide.telematics?.customerCoords || null,
+        timeoutSeconds: 30,
       },
     });
   }

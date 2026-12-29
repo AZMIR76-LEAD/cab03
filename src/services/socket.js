@@ -33,11 +33,10 @@ function getAuthToken() {
   }
 }
 
-const SOCKET_URL = getSocketUrl();
-
 class SocketClient {
   constructor() {
     this.socket = null;
+    this.socketUrl = '';
     this.currentRideId = null;
     this.listeners = new Map();
     this.isConnected = false;
@@ -46,6 +45,13 @@ class SocketClient {
   connect() {
     const token = getAuthToken();
     if (!token) return null;
+    const nextUrl = getSocketUrl();
+
+    if (this.socket && this.socketUrl !== nextUrl) {
+      this.socket.disconnect();
+      this.socket = null;
+    }
+
     if (this.socket && this.socket.connected) return this.socket;
 
     if (this.socket) {
@@ -54,7 +60,8 @@ class SocketClient {
       return this.socket;
     }
 
-    this.socket = io(SOCKET_URL, {
+    this.socketUrl = nextUrl;
+    this.socket = io(nextUrl, {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
@@ -85,7 +92,16 @@ class SocketClient {
     });
 
     this.socket.on('connect_error', (error) => {
-      console.warn('[FG DRIVO Socket] Connection warning:', error.message);
+      const msg = String(error?.message || '');
+      console.warn('[FG DRIVO Socket] Connection warning:', msg);
+      if (/unauthorized|invalid|expired|revoked/i.test(msg)) {
+        this.isConnected = false;
+        try { this.socket.disconnect(); } catch { }
+        this.notifyListeners('socket:auth_error', { message: msg });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('fg:socket-auth-error', { detail: { message: msg } }));
+        }
+      }
     });
 
     // Wire global handlers
@@ -96,7 +112,9 @@ class SocketClient {
       'driver:telematics',
       'safety:sos_alert',
       'ride:cancelled',
+      'ride:driver_cancelled',
       'ride:completed',
+      'ride:payment_updated',
       'ride:no_drivers_available',
       'ride:chat_message',
       'push:notification'

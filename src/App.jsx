@@ -590,11 +590,23 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') syncActiveRide();
     };
+    const onSocketAuthError = () => {
+      try {
+        sessionStorage.removeItem('fg_auth_token');
+        localStorage.removeItem('fg_auth_token');
+        localStorage.removeItem('fgdrivo_user');
+        localStorage.removeItem('fg_user');
+      } catch { }
+      socketService.disconnect();
+      setCurrentMobileScreen('s03_login');
+    };
     window.addEventListener('online', onResumeOnline);
+    window.addEventListener('fg:socket-auth-error', onSocketAuthError);
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
       window.removeEventListener('online', onResumeOnline);
+      window.removeEventListener('fg:socket-auth-error', onSocketAuthError);
       document.removeEventListener('visibilitychange', onVisible);
       if (appStateListener && appStateListener.remove) appStateListener.remove();
     };

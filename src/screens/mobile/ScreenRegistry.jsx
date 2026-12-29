@@ -27,6 +27,12 @@ import { DeviceLocation, DEFAULT_FALLBACK_LOCATION } from '../../services/device
 import { FirebaseAuthService, isFirebaseConfigured } from '../../services/firebase';
 import { useAppSettings, getAppSettings, tr } from '../../utils/appSettings';
 import { computeRoadEstimate, calculateVehicleFare, shareLiveTripLink } from '../../utils/tripHelpers';
+import {
+  normalizeDriverCoordsArray,
+  resolveRideMapEndpoints,
+  searchPlacesFromApi,
+  geocodePlaceQuery,
+} from '../../services/mapUtils';
 
 // Global Bargaining State & Location Coordinates
 export let GLOBAL_BARGAIN_FARE = null;
@@ -3724,6 +3730,11 @@ export function Screen08Pickup({ onNavigate }) {
     GLOBAL_GPS_META?.isFallback ? (GLOBAL_GPS_META.reason || 'Approximate location — enable GPS or choose manually') : ''
   );
   const [remoteSpots, setRemoteSpots] = useState([]);
+  const [searchError, setSearchError] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
+  const [isResolvingPickup, setIsResolvingPickup] = useState(false);
+  const [pickupLockedToCoords, setPickupLockedToCoords] = useState(true);
+  const geocodeSeqRef = useRef(0);
 
   const popularPickupSpots = [
     { id: 'spot-1', name: 'Dindigul Junction Railway Station', area: 'Station Road, Dindigul', tag: 'High Activity', lat: 10.3644, lng: 77.9702 },
@@ -3737,18 +3748,36 @@ export function Screen08Pickup({ onNavigate }) {
     const q = searchQuery.trim();
     if (q.length < 3) {
       setRemoteSpots([]);
+      setSearchError('');
+      setIsSearching(false);
       return;
     }
     let cancelled = false;
+    setIsSearching(true);
+    setSearchError('');
     const timer = setTimeout(() => {
       const pLat = GLOBAL_PICKUP_COORDS?.[0] || 10.3673;
       const pLng = GLOBAL_PICKUP_COORDS?.[1] || 77.9803;
-      fetch(`${getServerBase()}/api/routes/search?q=${encodeURIComponent(q)}&lat=${pLat}&lng=${pLng}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!cancelled && Array.isArray(data?.places)) setRemoteSpots(data.places);
+      searchPlacesFromApi({ query: q, lat: pLat, lng: pLng, serverBase: getServerBase() })
+        .then((res) => {
+          if (cancelled) return;
+          if (!res.ok) {
+            console.warn('[Screen08Pickup] Place search failed:', res.error);
+            setRemoteSpots([]);
+            setSearchError(res.error);
+          } else {
+            setRemoteSpots(res.places);
+          }
         })
-        .catch(() => { });
+        .catch((err) => {
+          if (cancelled) return;
+          console.warn('[Screen08Pickup] Place search error:', err?.message || err);
+          setRemoteSpots([]);
+          setSearchError('Unable to search pickup locations right now.');
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearching(false);
+        });
     }, 280);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [searchQuery]);
@@ -3766,14 +3795,45 @@ export function Screen08Pickup({ onNavigate }) {
     const spotObj = typeof spotOrName === 'object' ? spotOrName : popularPickupSpots.find((s) => s.name === spotOrName);
     const spotName = typeof spotOrName === 'object' ? (spotOrName.name || spotOrName.address) : spotOrName;
     setPickup(spotName);
+    setSearchQuery('');
     GLOBAL_MANUAL_PICKUP_LOCKED = true;
     GLOBAL_PICKUP_LOCATION = spotName;
-    if (spotObj && Number.isFinite(spotObj.lat) && Number.isFinite(spotObj.lng)) {
-      GLOBAL_PICKUP_COORDS = [spotObj.lat, spotObj.lng];
+    if (spotObj && Number.isFinite(Number(spotObj.lat)) && Number.isFinite(Number(spotObj.lng))) {
+      GLOBAL_PICKUP_COORDS = [Number(spotObj.lat), Number(spotObj.lng)];
+      setPickupLockedToCoords(true);
     }
     GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
     setGpsStatusMsg('');
+    setSearchError('');
     setViewMode('map');
+  };
+
+  const handleMapPick = async ({ lat, lng }) => {
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
+    const seq = ++geocodeSeqRef.current;
+    const pLat = Number(lat);
+    const pLng = Number(lng);
+    GLOBAL_MANUAL_PICKUP_LOCKED = true;
+    GLOBAL_PICKUP_COORDS = [pLat, pLng];
+    GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
+    const coordLabel = `${pLat.toFixed(4)}, ${pLng.toFixed(4)}`;
+    GLOBAL_PICKUP_LOCATION = coordLabel;
+    setPickup(coordLabel);
+    setPickupLockedToCoords(true);
+    setGpsStatusMsg('Pinpoint updated — resolving address...');
+    setSearchError('');
+    try {
+      const addr = await DeviceLocation.reverseGeocode(pLat, pLng);
+      if (seq !== geocodeSeqRef.current) return;
+      const cleanName = addr ? String(addr).split(',').slice(0, 2).join(',').trim() : coordLabel;
+      GLOBAL_PICKUP_LOCATION = cleanName;
+      setPickup(cleanName);
+      setGpsStatusMsg('');
+    } catch (err) {
+      if (seq !== geocodeSeqRef.current) return;
+      console.warn('[Screen08Pickup] Map pick reverse geocode error:', err?.message || err);
+      setGpsStatusMsg('');
+    }
   };
 
   const handleUseGPS = async () => {
@@ -3785,7 +3845,7 @@ export function Screen08Pickup({ onNavigate }) {
       const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 9000 });
       if (pos.isFallback) {
         const msg = granted
-          ? 'GPS signal unavailable — showing approximate Dindigul zone. Select your spot manually.'
+          ? `GPS signal unavailable${pos.errorMessage ? ` (${pos.errorMessage})` : ''} — showing approximate Dindigul zone. Select your spot manually.`
           : 'Location permission denied or disabled. Enable GPS in system settings or pick a spot manually.';
         setGpsStatusMsg(msg);
         applyAutoGpsFix(pos.latitude, pos.longitude, pickup || 'Approximate Zone (Dindigul)', false, {
@@ -3797,6 +3857,7 @@ export function Screen08Pickup({ onNavigate }) {
         const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
         const name = addr ? addr.split(',').slice(0, 2).join(',') : `${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)} (Live GPS)`;
         setPickup(name);
+        setPickupLockedToCoords(true);
         setGpsStatusMsg('');
         applyAutoGpsFix(pos.latitude, pos.longitude, addr || name, true, { isFallback: false, permission: 'granted', accuracy: pos.accuracy });
       }
@@ -3809,9 +3870,58 @@ export function Screen08Pickup({ onNavigate }) {
     }
   };
 
-  const handleConfirmPickup = () => {
-    const clean = (pickup || '').trim() || 'Dindigul Junction';
-    GLOBAL_PICKUP_LOCATION = clean;
+  const handleGeocodeTypedPickup = async (rawQuery) => {
+    const clean = String(rawQuery || '').trim();
+    if (!clean || isResolvingPickup) return;
+    setIsResolvingPickup(true);
+    setSearchError('');
+    try {
+      const res = await geocodePlaceQuery({
+        query: clean,
+        lat: GLOBAL_PICKUP_COORDS?.[0] || 10.3673,
+        lng: GLOBAL_PICKUP_COORDS?.[1] || 77.9803,
+        serverBase: getServerBase(),
+      });
+      if (!res.ok || !res.place) {
+        setSearchError(res.error || 'Please select a suggested pickup location.');
+        setGpsStatusMsg(res.error || 'Please select a suggested pickup location.');
+        setViewMode('list');
+        return;
+      }
+      handleSelectSpot(res.place);
+    } finally {
+      setIsResolvingPickup(false);
+    }
+  };
+
+  const handleConfirmPickup = async () => {
+    const clean = (pickup || '').trim();
+    if (clean && !pickupLockedToCoords) {
+      setIsResolvingPickup(true);
+      setSearchError('');
+      try {
+        const res = await geocodePlaceQuery({
+          query: clean,
+          lat: GLOBAL_PICKUP_COORDS?.[0] || 10.3673,
+          lng: GLOBAL_PICKUP_COORDS?.[1] || 77.9803,
+          serverBase: getServerBase(),
+        });
+        if (!res.ok || !res.place) {
+          setSearchError(res.error || 'Please select a suggested pickup location.');
+          setGpsStatusMsg(res.error || 'Please select a suggested pickup location.');
+          setViewMode('list');
+          return;
+        }
+        GLOBAL_MANUAL_PICKUP_LOCKED = true;
+        GLOBAL_PICKUP_LOCATION = res.place.name || clean;
+        GLOBAL_PICKUP_COORDS = [res.place.lat, res.place.lng];
+        setPickupLockedToCoords(true);
+      } finally {
+        setIsResolvingPickup(false);
+      }
+    } else {
+      GLOBAL_PICKUP_LOCATION = clean || 'Dindigul Junction';
+    }
     GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
     onNavigate('s09_destination_search');
   };
@@ -3882,6 +3992,8 @@ export function Screen08Pickup({ onNavigate }) {
             onChange={(e) => {
               setSearchQuery(e.target.value);
               setPickup(e.target.value);
+              setPickupLockedToCoords(false);
+              setSearchError('');
               setViewMode('list');
             }}
             style={{ flex: 1, backgroundColor: 'transparent', border: 'none', outline: 'none', fontSize: '14px', color: '#24153F', fontWeight: 600 }}
@@ -3943,9 +4055,19 @@ export function Screen08Pickup({ onNavigate }) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {isSearching && (
+              <div style={{ fontSize: '12px', color: '#6B5B7D', padding: '6px 4px', fontWeight: 600 }}>
+                Searching pickup locations...
+              </div>
+            )}
+            {searchError && (
+              <div role="alert" style={{ fontSize: '12px', color: '#B91C1C', backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '10px', padding: '8px 12px', fontWeight: 700 }}>
+                {searchError}
+              </div>
+            )}
             {searchQuery.trim().length >= 2 && (
               <div
-                onClick={() => handleSelectSpot({ name: searchQuery.trim(), lat: GLOBAL_PICKUP_COORDS[0], lng: GLOBAL_PICKUP_COORDS[1] })}
+                onClick={() => handleGeocodeTypedPickup(searchQuery.trim())}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -3954,15 +4076,18 @@ export function Screen08Pickup({ onNavigate }) {
                   backgroundColor: '#FFFBEB',
                   borderRadius: '14px',
                   border: '1.5px solid #F5C400',
-                  cursor: 'pointer',
+                  cursor: isResolvingPickup ? 'wait' : 'pointer',
+                  opacity: isResolvingPickup ? 0.7 : 1,
                 }}
               >
                 <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: '#F5C400', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#24153F' }}>
                   <Check size={17} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#24153F' }}>Use “{searchQuery.trim()}”</div>
-                  <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Set typed manual pickup point</div>
+                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#24153F' }}>
+                    {isResolvingPickup ? 'Finding coordinates...' : `Find & use “${searchQuery.trim()}”`}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#6B5B7D' }}>Geocodes address via map search</div>
                 </div>
                 <ChevronRight size={16} color="#5427A8" />
               </div>
@@ -4032,6 +4157,8 @@ export function Screen08Pickup({ onNavigate }) {
               showRoute={false}
               height="100%"
               pickup={{ name: pickup, lat: GLOBAL_PICKUP_COORDS[0], lng: GLOBAL_PICKUP_COORDS[1] }}
+              onLocationSelect={handleMapPick}
+              onMapMoveEnd={handleMapPick}
             />
 
             {/* Center Floating Target Pin */}
@@ -4193,27 +4320,74 @@ export function Screen08Pickup({ onNavigate }) {
 export function Screen09DestinationSearch({ onNavigate }) {
   const [dest, setDest] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchError, setSearchError] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
+  const [isGeocoding, setIsGeocoding] = useState(false);
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
   const pickupLocation = GLOBAL_PICKUP_LOCATION || 'Dindigul Junction';
+
+  const resolveAndSelectDestination = async (rawText) => {
+    const clean = String(rawText || '').trim();
+    if (!clean || isGeocoding) return;
+    setIsGeocoding(true);
+    setSearchError('');
+    try {
+      const pLat = GLOBAL_PICKUP_COORDS?.[0] || 10.3673;
+      const pLng = GLOBAL_PICKUP_COORDS?.[1] || 77.9803;
+      const res = await geocodePlaceQuery({
+        query: clean,
+        lat: pLat,
+        lng: pLng,
+        serverBase: getServerBase(),
+      });
+      if (!res.ok || !res.place) {
+        setSearchError(res.error || 'Please pick a destination from the search suggestions.');
+        return;
+      }
+      GLOBAL_DESTINATION_LOCATION = res.place.name;
+      GLOBAL_DESTINATION_COORDS = [res.place.lat, res.place.lng];
+      GLOBAL_BARGAIN_FARE = null;
+      GLOBAL_ROUTE_META = { distanceKm: null, durationMin: null, summary: '', provider: '' };
+      onNavigate('s10_choose_ride');
+    } finally {
+      setIsGeocoding(false);
+    }
+  };
 
   useEffect(() => {
     const q = dest.trim();
     if (q.length < 3) {
       setSearchResults([]);
+      setSearchError('');
+      setIsSearching(false);
       return;
     }
     let cancelled = false;
+    setIsSearching(true);
+    setSearchError('');
     const timer = setTimeout(() => {
       const pLat = GLOBAL_PICKUP_COORDS?.[0] || 10.3673;
       const pLng = GLOBAL_PICKUP_COORDS?.[1] || 77.9803;
-      fetch(`${getServerBase()}/api/routes/search?q=${encodeURIComponent(q)}&lat=${pLat}&lng=${pLng}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!cancelled && Array.isArray(data?.places)) {
-            setSearchResults(data.places);
+      searchPlacesFromApi({ query: q, lat: pLat, lng: pLng, serverBase: getServerBase() })
+        .then((res) => {
+          if (cancelled) return;
+          if (!res.ok) {
+            console.warn('[Screen09DestinationSearch] Place search failed:', res.error);
+            setSearchResults([]);
+            setSearchError(res.error);
+          } else {
+            setSearchResults(res.places);
           }
         })
-        .catch(() => { });
+        .catch((err) => {
+          if (cancelled) return;
+          console.warn('[Screen09DestinationSearch] Place search error:', err?.message || err);
+          setSearchResults([]);
+          setSearchError('Unable to search destinations right now. Check your connection.');
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearching(false);
+        });
     }, 300);
     return () => {
       cancelled = true;
@@ -4257,8 +4431,7 @@ export function Screen09DestinationSearch({ onNavigate }) {
             onChange={(e) => setDest(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && dest.trim()) {
-                GLOBAL_DESTINATION_LOCATION = dest.trim();
-                onNavigate('s10_choose_ride');
+                resolveAndSelectDestination(dest.trim());
               }
             }}
             placeholder="Search destination in Dindigul..."
@@ -4286,10 +4459,8 @@ export function Screen09DestinationSearch({ onNavigate }) {
           </button>
           {dest.trim() && (
             <button
-              onClick={() => {
-                GLOBAL_DESTINATION_LOCATION = dest.trim();
-                onNavigate('s10_choose_ride');
-              }}
+              disabled={isGeocoding}
+              onClick={() => resolveAndSelectDestination(dest.trim())}
               style={{
                 background: '#5427A8',
                 border: 'none',
@@ -4298,11 +4469,12 @@ export function Screen09DestinationSearch({ onNavigate }) {
                 padding: '5px 12px',
                 fontSize: '12px',
                 fontWeight: 700,
-                cursor: 'pointer',
+                cursor: isGeocoding ? 'wait' : 'pointer',
+                opacity: isGeocoding ? 0.7 : 1,
                 flexShrink: 0,
               }}
             >
-              Go
+              {isGeocoding ? '...' : 'Go'}
             </button>
           )}
         </div>
@@ -4310,6 +4482,16 @@ export function Screen09DestinationSearch({ onNavigate }) {
 
       {/* Recent & Saved Locations List */}
       <div style={{ flex: 1, padding: '14px 20px', overflowY: 'auto' }}>
+        {isSearching && (
+          <div style={{ fontSize: '12px', color: '#6B5B7D', marginBottom: '10px', fontWeight: 600 }}>
+            Searching destinations...
+          </div>
+        )}
+        {searchError && (
+          <div role="alert" style={{ fontSize: '12px', color: '#B91C1C', backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '10px', padding: '8px 12px', marginBottom: '12px', fontWeight: 700 }}>
+            {searchError}
+          </div>
+        )}
         {searchResults.length > 0 && (
           <div style={{ marginBottom: '18px' }}>
             <div style={{ fontSize: '11px', fontWeight: 800, color: '#5427A8', letterSpacing: '0.8px', marginBottom: '10px' }}>
@@ -4403,9 +4585,8 @@ export function Screen09DestinationSearch({ onNavigate }) {
         onClose={() => setIsVoiceOpen(false)}
         onSelectDestination={(selected) => {
           setDest(selected);
-          GLOBAL_DESTINATION_LOCATION = selected;
           setIsVoiceOpen(false);
-          onNavigate('s10_choose_ride');
+          resolveAndSelectDestination(selected);
         }}
       />
     </div>
@@ -5268,20 +5449,47 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
     let active = true;
     let searchTimer = null;
 
-    let myRide = GLOBAL_ACTIVE_RIDE;
-    if (!myRide) {
-      try {
-        const stored = sessionStorage.getItem('fg_active_ride');
-        if (stored) {
-          myRide = JSON.parse(stored);
-          GLOBAL_ACTIVE_RIDE = myRide;
-        }
-      } catch (e) { }
-    }
+    const myRide = getActiveRideSnapshot();
     const myRideId = myRide?.id;
     if (myRideId) {
       socketService.subscribeToRide(myRideId);
     }
+
+    const handleStatus = (st, payload = {}) => {
+      if (!active || !st) return;
+      if (payload?.ride) {
+        persistCustomerRideSnapshot(payload.ride);
+      }
+      const norm = String(st).toLowerCase();
+      if (norm === 'cancelled') {
+        if (payload?.cancelledBy === 'driver') {
+          setDriverCancelledNotice(payload?.message);
+        }
+        clearCustomerActiveRide();
+        onNavigate('s07_home');
+        return;
+      }
+      if (norm === 'driver_assigned' || norm === 'accepted') {
+        setIsUnreachable(false);
+        if (searchTimer) clearTimeout(searchTimer);
+        if (payload?.ride?.driver) setGlobalActiveDriver(payload.ride.driver);
+        onNavigate('s15_driver_assigned');
+      } else if (norm === 'driver_arriving') {
+        setIsUnreachable(false);
+        if (searchTimer) clearTimeout(searchTimer);
+        if (payload?.ride?.driver) setGlobalActiveDriver(payload.ride.driver);
+        onNavigate('s16_driver_arriving');
+      } else if (norm === 'driver_arrived') {
+        sounds.playDriverArrived();
+        onNavigate('s17_driver_arrived');
+      } else if (norm === 'trip_started' || norm === 'trip_in_progress' || norm === 'in_progress') {
+        onNavigate('s19_trip_in_progress');
+      } else if (norm === 'completed') {
+        sounds.playTripCompleted();
+        const paid = payload?.paymentStatus === 'Paid' || payload?.ride?.paymentStatus === 'Paid';
+        onNavigate(paid ? 's23_receipt' : 's20_trip_completed');
+      }
+    };
 
     // Check live if any driver matching selected vehicle category is online right now
     RideXAPI.getOnlineDriversCount(selectedVehicle || 'sedan')
@@ -5346,13 +5554,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
 
     const unsubSocket = socketService.on('ride:status_changed', (data) => {
       if (!myRideId || (data && data.rideId && data.rideId !== myRideId)) return;
-      if (data?.status === 'cancelled') {
-        if (data?.cancelledBy === 'driver') setDriverCancelledNotice(data?.message);
-        clearCustomerActiveRide();
-        onNavigate('s07_home');
-        return;
-      }
-      if (data && data.status) handleStatus(data.status);
+      if (data && data.status) handleStatus(data.status, data);
     });
 
     const unsubDriverCancel = socketService.on('ride:driver_cancelled', (data) => {
@@ -5432,6 +5634,11 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
     setBids([]);
     sounds.playTick();
     try {
+      const prevRideId = getActiveRideSnapshot()?.id;
+      if (prevRideId) {
+        await RideXAPI.cancelRide(prevRideId).catch(() => { });
+        clearCustomerActiveRide();
+      }
       const pickupCoords = GLOBAL_PICKUP_COORDS || [10.3644, 77.9702];
       const destCoords = GLOBAL_DESTINATION_COORDS || [10.3812, 77.9480];
       const payment = WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT) || WALLET_DATA.paymentMethods[0];
@@ -5445,6 +5652,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
         durationMin: routeMetrics.durationMin,
         fare: offeredFare,
         paymentMethod: payment.title,
+        idempotencyKey: `retry_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       });
       if (!res || !res.ride) {
         throw new Error(res?.error || 'Unable to reach dispatch service.');
@@ -5460,10 +5668,24 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
     }
   };
 
+  const findingEndpoints = resolveRideMapEndpoints({
+    ride: getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: GLOBAL_PICKUP_LOCATION,
+    destinationName: GLOBAL_DESTINATION_LOCATION,
+  });
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <div style={{ flex: 1 }}>
-        <MapCanvas tripState="finding" showRoute={true} safeTop={true} />
+        <MapCanvas
+          tripState="finding"
+          showRoute={true}
+          safeTop={true}
+          pickup={findingEndpoints.pickup}
+          destination={findingEndpoints.destination}
+        />
       </div>
 
       {/* Floating Offer Badge at Top of Map */}
@@ -5616,7 +5838,9 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
               </button>
               <button
                 onClick={() => {
-                  RideXAPI.cancelRide().catch(() => { });
+                  const rid = getActiveRideSnapshot()?.id || undefined;
+                  RideXAPI.cancelRide(rid).catch(() => { });
+                  clearCustomerActiveRide();
                   onNavigate('s07_home');
                 }}
                 style={{ flex: 1, height: '42px', backgroundColor: '#FFF0F0', color: '#EF4444', fontWeight: 700, fontSize: '13px', borderRadius: '12px', border: '1px solid #FFD0D0', cursor: 'pointer' }}
@@ -5695,7 +5919,9 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
 
               <button
                 onClick={() => {
-                  RideXAPI.cancelRide().catch(() => { });
+                  const rid = getActiveRideSnapshot()?.id || undefined;
+                  RideXAPI.cancelRide(rid).catch(() => { });
+                  clearCustomerActiveRide();
                   onNavigate('s07_home');
                 }}
                 style={{
@@ -5734,7 +5960,9 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
               </button>
               <button
                 onClick={() => {
-                  RideXAPI.cancelRide().catch(() => { });
+                  const rid = getActiveRideSnapshot()?.id || undefined;
+                  RideXAPI.cancelRide(rid).catch(() => { });
+                  clearCustomerActiveRide();
                   onNavigate('s07_home');
                 }}
                 style={{ flex: 1, height: '42px', backgroundColor: '#FFF0F0', color: '#EF4444', fontWeight: 700, fontSize: '13px', borderRadius: '12px', border: '1px solid #FFD0D0', cursor: 'pointer' }}
@@ -5750,16 +5978,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
 }
 
 function normalizeDriverCoords(coords) {
-  if (!coords) return null;
-  if (Array.isArray(coords) && coords.length >= 2) {
-    const lat = Number(coords[0]);
-    const lng = Number(coords[1]);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
-  }
-  const src = coords.coords || coords.driverCoords || coords;
-  const lat = Number(src.lat ?? src.latitude);
-  const lng = Number(src.lng ?? src.lon ?? src.longitude);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+  return normalizeDriverCoordsArray(coords);
 }
 
 function useActiveRideTracking(onNavigate, currentScreen) {
@@ -5821,7 +6040,12 @@ function useActiveRideTracking(onNavigate, currentScreen) {
       if (GLOBAL_ACTIVE_RIDE) {
         GLOBAL_ACTIVE_RIDE.telematics = {
           ...(GLOBAL_ACTIVE_RIDE.telematics || {}),
-          driverCoords: { lat: coords[0], lng: coords[1], updatedAt: payload?.ts || Date.now() },
+          driverCoords: {
+            lat: coords[0],
+            lng: coords[1],
+            ...(Number.isFinite(coords[2]) ? { heading: coords[2] } : {}),
+            updatedAt: payload?.ts || Date.now(),
+          },
         };
         persistCustomerRideSnapshot(GLOBAL_ACTIVE_RIDE);
       }
@@ -6072,6 +6296,14 @@ export function Screen15DriverAssigned({ onNavigate }) {
     setIsSharing(false);
   };
 
+  const mapEndpoints = resolveRideMapEndpoints({
+    ride: getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: GLOBAL_PICKUP_LOCATION,
+    destinationName: GLOBAL_DESTINATION_LOCATION,
+  });
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
@@ -6080,6 +6312,8 @@ export function Screen15DriverAssigned({ onNavigate }) {
           tripState="arriving"
           showRoute={true}
           progress={0.12}
+          pickup={mapEndpoints.pickup}
+          destination={mapEndpoints.destination}
           driverPosition={driverLivePos}
           driverName={activeDriver.name}
           driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
@@ -6231,6 +6465,14 @@ export function Screen16DriverArriving({ onNavigate }) {
   // Normalized progress along the approach path (0.05 to 0.95)
   const arrivalProgress = Math.min(0.96, Math.max(0.06, 1 - (countdown / 165)));
 
+  const mapEndpoints = resolveRideMapEndpoints({
+    ride: getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: GLOBAL_PICKUP_LOCATION,
+    destinationName: GLOBAL_DESTINATION_LOCATION,
+  });
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
@@ -6239,6 +6481,8 @@ export function Screen16DriverArriving({ onNavigate }) {
           tripState="arriving"
           showRoute={true}
           progress={arrivalProgress}
+          pickup={mapEndpoints.pickup}
+          destination={mapEndpoints.destination}
           driverPosition={driverLivePos}
           driverName={activeDriver.name}
           driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
@@ -6406,6 +6650,14 @@ export function Screen17DriverArrived({ onNavigate }) {
     sounds.playDriverArrived();
   }, []);
 
+  const mapEndpoints = resolveRideMapEndpoints({
+    ride: getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: GLOBAL_PICKUP_LOCATION,
+    destinationName: GLOBAL_DESTINATION_LOCATION,
+  });
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
@@ -6414,6 +6666,8 @@ export function Screen17DriverArrived({ onNavigate }) {
           tripState="arrived"
           showRoute={true}
           progress={1}
+          pickup={mapEndpoints.pickup}
+          destination={mapEndpoints.destination}
           driverPosition={driverLivePos}
           driverName={activeDriver.name}
           driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
@@ -6494,6 +6748,14 @@ export function Screen18TripStarted({ onNavigate }) {
   const activeDriver = getActiveDriver();
   const { driverLivePos, gpsMeta, retryGps, retryingGps } = useActiveRideTracking(onNavigate, 's18_trip_started');
 
+  const mapEndpoints = resolveRideMapEndpoints({
+    ride: getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: GLOBAL_PICKUP_LOCATION,
+    destinationName: GLOBAL_DESTINATION_LOCATION,
+  });
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
@@ -6502,6 +6764,8 @@ export function Screen18TripStarted({ onNavigate }) {
           tripState="in_progress"
           showRoute={true}
           progress={0.15}
+          pickup={mapEndpoints.pickup}
+          destination={mapEndpoints.destination}
           driverPosition={driverLivePos}
           driverName={activeDriver.name}
           driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
@@ -6593,6 +6857,14 @@ export function Screen19TripInProgress({ onNavigate }) {
   const distKm = Math.max(0.2, (totalKm * (tripSeconds / initialSecs))).toFixed(1);
   const liveSpeed = 42 + Math.floor((tripSeconds % 5) * 1.2);
 
+  const mapEndpoints = resolveRideMapEndpoints({
+    ride: getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: GLOBAL_PICKUP_LOCATION,
+    destinationName: GLOBAL_DESTINATION_LOCATION,
+  });
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
@@ -6601,6 +6873,8 @@ export function Screen19TripInProgress({ onNavigate }) {
           tripState="in_progress"
           showRoute={true}
           progress={tripProgress}
+          pickup={mapEndpoints.pickup}
+          destination={mapEndpoints.destination}
           driverPosition={driverLivePos}
           driverName={activeDriver.name}
           driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
@@ -7728,6 +8002,13 @@ export function Screen24RideDetails({ onNavigate }) {
     vehicle: activeDriver.vehicle?.model || 'FG DRIVO Sedan',
     ratingGiven: 5,
   };
+  const detailEndpoints = resolveRideMapEndpoints({
+    ride: ride?.pickupCoords || ride?.destinationCoords ? ride : getActiveRideSnapshot(),
+    pickupCoords: GLOBAL_PICKUP_COORDS,
+    destinationCoords: GLOBAL_DESTINATION_COORDS,
+    pickupName: ride.pickup || GLOBAL_PICKUP_LOCATION,
+    destinationName: ride.destination || GLOBAL_DESTINATION_LOCATION,
+  });
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
@@ -7738,7 +8019,13 @@ export function Screen24RideDetails({ onNavigate }) {
       </div>
 
       <div style={{ height: '180px', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
-        <MapCanvas interactive={false} tripState="completed" showRoute={true} />
+        <MapCanvas
+          interactive={false}
+          tripState="completed"
+          showRoute={true}
+          pickup={detailEndpoints.pickup}
+          destination={detailEndpoints.destination}
+        />
       </div>
 
       <div style={{ flex: 1, padding: '16px 20px', overflowY: 'auto' }}>

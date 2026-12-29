@@ -4,6 +4,9 @@
 import React from 'react';
 import GoogleMapCanvas from './GoogleMapCanvas';
 import RealMap from './RealMap';
+import { resolveDriverCoords } from '../../services/mapUtils';
+
+export { resolveDriverCoords };
 
 export default function MapCanvas({
   pickup = { name: 'Dindigul Junction', lat: 10.3644, lng: 77.9702, x: 38, y: 70 },
@@ -17,6 +20,8 @@ export default function MapCanvas({
   carModel = 'Swift Dzire',
   interactive = true,
   onMapClick = null,
+  onLocationSelect = null,
+  onMapMoveEnd = null,
   height = '100%',
   className = '',
   safeTop = false,
@@ -29,16 +34,7 @@ export default function MapCanvas({
   const destLat = destination?.lat || (10.3812 + ((destination?.y || 32) - 32) * -0.0005);
   const destLng = destination?.lng || (77.9480 + ((destination?.x || 72) - 72) * 0.0005);
 
-  let driverCoords = null;
-  if (driverPosition && driverPosition.lat && driverPosition.lng) {
-    driverCoords = [driverPosition.lat, driverPosition.lng, driverPosition.heading || 45];
-  } else if (driverPosition && typeof driverPosition.x === 'number') {
-    driverCoords = [
-      10.3644 + (driverPosition.y - 70) * -0.0005,
-      77.9702 + (driverPosition.x - 38) * 0.0005,
-      driverPosition.angle || 45,
-    ];
-  }
+  const driverCoords = resolveDriverCoords(driverPosition);
 
   const hasGoogleKey = Boolean(
     (typeof window !== 'undefined' && localStorage.getItem('fg_gmaps_api_key')) ||
@@ -74,6 +70,8 @@ export default function MapCanvas({
           showRoute={showRoute}
           interactive={interactive}
           onMapClick={onMapClick}
+          onLocationSelect={onLocationSelect}
+          onMapMoveEnd={onMapMoveEnd}
           safeTop={safeTop}
           compact={compact}
           onRouteMeta={onRouteMeta}
