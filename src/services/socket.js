@@ -14,7 +14,7 @@ const getSocketUrl = () => {
     if (import.meta.env.VITE_API_URL) {
       return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
     }
-    return isDev ? 'http://10.19.111.166:5000' : 'https://fg-drivo-api-production.up.railway.app';
+    return isDev ? 'http://10.0.2.2:5000' : 'https://fg-drivo-api-production.up.railway.app';
   }
   return isDev && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'http://127.0.0.1:5000'
@@ -138,6 +138,12 @@ class SocketClient {
   emitChatMessage(rideId, text, senderName = 'Passenger') {
     if (rideId && text && this.socket && this.socket.connected) {
       this.socket.emit('ride:chat_send', { rideId, sender: 'passenger', senderName, text });
+    }
+  }
+
+  emitPassengerTelemetry(rideId, coords) {
+    if (rideId && coords && this.socket && this.socket.connected) {
+      this.socket.emit('passenger:telemetry', { rideId, coords });
     }
   }
 

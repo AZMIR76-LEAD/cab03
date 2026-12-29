@@ -174,6 +174,34 @@ export function initSocketServer(httpServer) {
       }
     });
 
+    // Passenger live GPS sharing to assigned driver (active ride participant only)
+    socket.on('passenger:telemetry', (data) => {
+      if (auth.role !== 'passenger') return;
+      const lat = Number(data?.coords?.lat);
+      const lng = Number(data?.coords?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        return;
+      }
+      const activeRide = db.getActiveRide(data?.rideId);
+      if (activeRide && canJoinRideRoom(activeRide, auth)) {
+        const accuracy = Number(data?.coords?.accuracy);
+        const customerCoords = {
+          lat,
+          lng,
+          accuracy: Number.isFinite(accuracy) ? Math.round(accuracy) : null,
+          updatedAt: new Date().toISOString(),
+        };
+        activeRide.telematics = {
+          ...activeRide.telematics,
+          customerCoords,
+        };
+        emitRideEvent(activeRide.id, 'passenger:telematics', {
+          rideId: activeRide.id,
+          customerCoords,
+        });
+      }
+    });
+
     socket.on('driver:status', (data) => {
       if (auth.role !== 'driver') return;
       const cleanPhone = normalizePhone10(auth.phone || auth.sub);
@@ -223,9 +251,16 @@ export function emitRideEvent(rideId, eventName, data) {
   }
 }
 
-export function emitDriverTelemetry(rideId, telemetry) {
+export function emitDriverTelemetry(rideId, telemetry = {}) {
   if (!ioInstance) return;
-  emitRideEvent(rideId, 'driver:telematics', telemetry);
+  const base = telemetry && typeof telemetry === 'object' ? telemetry : {};
+  const normalizedCoords = base.coords || base.driverCoords || null;
+  emitRideEvent(rideId, 'driver:telematics', {
+    ...base,
+    rideId: base.rideId || rideId,
+    coords: normalizedCoords,
+    driverCoords: base.driverCoords || normalizedCoords,
+  });
 }
 
 export function broadcastRideOffer(offerData) {

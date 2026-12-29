@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function FGDrivoIntroSplash({ onFinish, autoTransition = true, durationMs = 3400 }) {
+export default function FGDrivoIntroSplash({ onFinish, autoTransition = true, durationMs = 950 }) {
   const containerRef = useRef(null);
   const [viewBox, setViewBox] = useState('0 0 1280 720');
   const [replayKey, setReplayKey] = useState(0);

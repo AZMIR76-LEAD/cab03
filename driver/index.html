@@ -159,7 +159,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .brand-pill small{font-size:10.5px;color:rgba(255,255,255,.78);font-weight:700;letter-spacing:.8px;text-transform:uppercase}
 .lang-chip{
   background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.25);color:var(--w);
-  padding:7px 12px;border-radius:99px;font-size:12px;font-weight:800;cursor:pointer;
+  min-height:48px;min-width:48px;padding:8px 14px;border-radius:99px;font-size:12px;font-weight:800;cursor:pointer;
 }
 .auth-hero h1{margin:0 0 6px;font-size:24px;font-weight:900;line-height:1.2;position:relative;z-index:1}
 .auth-hero p{margin:0;font-size:13px;color:rgba(255,255,255,.85);line-height:1.45;position:relative;z-index:1}
@@ -180,7 +180,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   padding:5px;border-radius:16px;margin-bottom:16px;border:1px solid var(--border);
 }
 .seg button{
-  min-height:42px;border:0;border-radius:12px;background:transparent;color:var(--muted);
+  min-height:48px;border:0;border-radius:12px;background:transparent;color:var(--muted);
   font-size:13.5px;font-weight:800;cursor:pointer;transition:.18s;
 }
 .seg button[aria-selected="true"]{
@@ -242,7 +242,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .sub-hdr h2{margin:0;font-size:17px;font-weight:900}
 .sub-hdr small{display:block;font-size:11.5px;color:rgba(255,255,255,.78);margin-top:2px}
 .ic-btn{
-  width:42px;height:42px;border-radius:13px;border:1px solid rgba(255,255,255,.22);
+  width:48px;height:48px;border-radius:14px;border:1px solid rgba(255,255,255,.22);
   background:rgba(255,255,255,.12);color:var(--w);font-size:19px;font-weight:900;
   cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none;
 }
@@ -327,7 +327,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   box-shadow:0 6px 22px rgba(24,9,59,.24);z-index:100;
 }
 .hb-btn{
-  position:relative;width:42px;height:42px;border-radius:14px;border:1px solid rgba(255,255,255,.20);
+  position:relative;width:48px;height:48px;border-radius:14px;border:1px solid rgba(255,255,255,.20);
   background:rgba(255,255,255,.12);color:var(--w);font-size:20px;cursor:pointer;flex:none;
 }
 .hb-dot{
@@ -391,9 +391,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 .vt-bar{margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.16);position:relative;z-index:1}
 .vt-lbl{display:flex;justify-content:space-between;font-size:11px;font-weight:800;color:rgba(255,255,255,.8);margin-bottom:7px}
-#vt-filter{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+#vt-filter{display:flex;flex-wrap:wrap;gap:6px}
 .vtf-btn{
-  flex:none;min-height:34px;padding:6px 12px;border-radius:99px;
+  flex:1 1 auto;min-height:48px;padding:6px 12px;border-radius:99px;
   border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.10);
   color:var(--w);font-size:11.5px;font-weight:800;cursor:pointer;transition:.15s;
 }
@@ -417,7 +417,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .map-wrap.full{position:fixed;inset:0;height:auto;z-index:1900;border-radius:0;margin:0}
 #rmap{width:100%;height:100%}
 .mbt{
-  position:absolute;z-index:500;width:42px;height:42px;border-radius:14px;
+  position:absolute;z-index:500;width:48px;height:48px;border-radius:14px;
   border:1px solid var(--border);background:rgba(255,255,255,.95);
   box-shadow:0 4px 14px rgba(24,9,59,.20);font-size:18px;cursor:pointer;
   display:flex;align-items:center;justify-content:center;
@@ -707,7 +707,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* Selection Chips & Photo Preview & Toast */
 .sel-chips{display:flex;flex-wrap:wrap;gap:8px}
 .sel-chip{
-  min-height:42px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--border);
+  min-height:48px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--border);
   background:#FAF8FE;color:var(--ink);font-size:13px;font-weight:800;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:.15s;
 }
@@ -997,6 +997,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
           <button type="button" class="mbt" id="mx" style="top:10px;right:10px" title="Expand Map" aria-label="Expand Map" data-ic="expand" data-icsize="17"></button>
           <button type="button" class="mbt" id="mlay" style="bottom:62px;right:10px" title="Satellite View" aria-label="Toggle Satellite Map" data-ic="layers" data-icsize="17"></button>
           <button type="button" class="mbt" id="mfol" style="bottom:12px;right:10px;background:var(--y)" title="My Location" aria-label="Center GPS Location" data-ic="locate" data-icsize="17"></button>
+          <div id="trip-gps-pill" class="hide" style="position:absolute;top:10px;left:10px;z-index:550;padding:5px 11px;border-radius:999px;font-size:11px;font-weight:800;box-shadow:0 2px 8px rgba(0,0,0,0.15);white-space:nowrap;pointer-events:none"></div>
           <div id="locb" class="hide">
             <div style="width:54px;height:54px;border-radius:16px;background:rgba(84,39,168,0.1);color:var(--p);display:inline-flex;align-items:center;justify-content:center;margin:0 auto" data-ic="gps" data-icsize="26"></div>
             <b data-t>Turn on GPS Location</b>
@@ -1046,7 +1047,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
               <b style="font-size:15px" data-t>Documents &amp; KYC Vault</b>
               <small id="kyc-stat-sub" style="display:block;font-size:12px;color:var(--muted)">Review or update collected partner documents</small>
             </div>
-            <button type="button" class="btn" id="open-kyc-btn" style="width:auto;min-height:40px;padding:8px 14px;font-size:12.5px" data-t>Open Hub</button>
+            <button type="button" class="btn" id="open-kyc-btn" style="width:auto;min-height:48px;padding:8px 14px;font-size:12.5px" data-t>Open Hub</button>
           </div>
           <div class="doc-grid" id="me-doc-pills"></div>
         </div>
@@ -1166,6 +1167,7 @@ var S = {
   cp:"",
   pk:null,
   dk:null,
+  custLoc:null,
   declined:{},
   earn:0,
   n:0,
@@ -1252,7 +1254,70 @@ var TA = {
   "Mini":"மினி",
   "Sedan":"செடான்",
   "SUV":"எஸ்யூவி",
-  "Premium":"பிரீமியம்"
+  "Premium":"பிரீமியம்",
+  "All Rides":"அனைத்து சவாரிகள்",
+  "Sign In":"உள்நுழைவு",
+  "Partner Sign In":"கூட்டாளர் உள்நுழைவு",
+  "Partner Registration":"கூட்டாளர் பதிவு",
+  "Continue with OTP &rarr;":"OTP மூலம் தொடரவும் &rarr;",
+  "Continue with OTP \u2192":"OTP மூலம் தொடரவும் \u2192",
+  "Sending OTP...":"OTP அனுப்புகிறது...",
+  "Enter the verification code sent to your mobile":"உங்கள் மொபைலுக்கு வந்த சரிபார்ப்பு குறியீட்டை உள்ளிடவும்",
+  "Create your partner profile to start document verification.":"ஆவண சரிபார்ப்பைத் தொடங்க கூட்டாளர் சுயவிவரத்தை உருவாக்கவும்.",
+  "Enter your mobile number to receive a one-time verification code.":"ஒருமுறை கடவுச்சொல் (OTP) பெற உங்கள் மொபைல் எண்ணை உள்ளிடவும்.",
+  "Submit verified documents &amp; payout details":"சரிபார்க்கப்பட்ட ஆவணங்கள் &amp; வங்கி விவரங்களைச் சமர்ப்பிக்கவும்",
+  "Turn on GPS Location":"GPS இருப்பிடத்தை இயக்கவும்",
+  "Enable GPS to broadcast live coordinates for nearby pickups.":"அருகிலுள்ள சவாரிகளுக்கு நேரலை GPS இருப்பிடத்தை இயக்கவும்.",
+  "Enable GPS":"GPS இயக்கு",
+  "Completed Trips":"முடிந்த பயணங்கள்",
+  "Documents &amp; KYC Vault":"ஆவணங்கள் &amp; KYC பெட்டகம்",
+  "Open Hub":"மையத்தைத் திற",
+  "Edit":"திருத்து",
+  "Vehicle &amp; Partner Status":"வாகனம் &amp; கூட்டாளர் நிலை",
+  "Vehicle Category":"வாகன வகை",
+  "Registration No.":"பதிவு எண்",
+  "Payout UPI / Bank":"வங்கி / UPI கணக்கு",
+  "Dispatch Server Endpoint":"சேவையக முகவரி",
+  "Route":"வழி",
+  "Cancel Ride":"பயணத்தை ரத்து செய்",
+  "Confirm Driver Cancellation":"ஓட்டுநர் ரத்தை உறுதிசெய்",
+  "Customer not reachable":"பயணியைத் தொடர்புகொள்ள முடியவில்லை",
+  "Wrong pickup area":"தவறான ஏறும் இடம்",
+  "Vehicle / emergency":"வாகன கோளாறு / அவசரம்",
+  "Keep Ride":"பயணத்தைத் தொடர்",
+  "Confirm Cancel":"ரத்தை உறுதிசெய்",
+  "Cancelling...":"ரத்து செய்கிறது...",
+  "Accepting...":"ஏற்றுக்கொள்கிறது...",
+  "Close":"மூடு",
+  "Dashboard":"முகப்பு பலகை",
+  "Details & KYC Hub":"விவரங்கள் & KYC மையம்",
+  "Earnings & Payouts":"வருமானம் & பணம் பெறுதல்",
+  "Revenue Summary":"வருவாய் சுருக்கம்",
+  "Login & Duty Summary":"உள்நுழைவு & பணி சுருக்கம்",
+  "Notifications":"அறிவிப்புகள்",
+  "Partner FAQs":"கேள்வி - பதில்",
+  "24x7 Helpline":"24x7 உதவி எண்",
+  "Server Endpoint Settings":"சேவையக அமைப்புகள்",
+  "Logout":"வெளியேறு",
+  "Revenue Report":"வருவாய் அறிக்கை",
+  "Login Report":"உள்நுழைவு அறிக்கை",
+  "Settlement Breakdown":"பணம் தீர்வு விவரம்",
+  "Cash Collected (Net)":"வசூலித்த ரொக்கம் (நிகரம்)",
+  "UPI Online (Net)":"UPI ஆன்லைன் (நிகரம்)",
+  "Card Online (Net)":"கார்டு ஆன்லைன் (நிகரம்)",
+  "Customer Tips (Weekly 100%)":"பயணி டிப்ஸ் (100% உங்களுக்கு)",
+  "No completed trips yet":"இன்னும் முடிந்த பயணங்கள் இல்லை",
+  "Payment Settled":"பணம் தீர்க்கப்பட்டது",
+  "Daily Net Target":"தினசரி நிகர இலக்கு",
+  "NET PARTNER EARNINGS":"நிகர கூட்டாளர் வருமானம்",
+  "CURRENT DUTY SHIFT":"தற்போதைய பணி நேரம்",
+  "Collect cash from customer":"பயணியிடமிருந்து ரொக்கம் வசூலிக்கவும்",
+  "Customer pays via UPI ID or QR":"பயணி UPI ID அல்லது QR மூலம் செலுத்துவார்",
+  "GPS permission denied · Turn on Location":"GPS அனுமதி மறுக்கப்பட்டது · Location-ஐ இயக்கவும்",
+  "GPS disabled mid-trip · Enable Location":"பயணத்தின் நடுவே GPS அணைக்கப்பட்டது · Location-ஐ இயக்கவும்",
+  "GPS signal unavailable · Approximate zone":"GPS சிக்னல் இல்லை · தோராயமான இடம்",
+  "Ride cancelled. Passenger has been updated.":"பயணம் ரத்து செய்யப்பட்டது. பயணிக்கு தெரிவிக்கப்பட்டது.",
+  "Unable to cancel ride right now.":"தற்போது பயணத்தை ரத்து செய்ய முடியவில்லை."
 };
 
 function t(k,v){
@@ -1319,8 +1384,19 @@ function forceDriverLogout(reason){
   S.on=false; S.me=null; S.trip=null; S.offer=null; S.r=null; S.rid=null; S.st=null;
   saveDriverToken("");
   try{
+    if(typeof sheet==="function") sheet("");
+    if(typeof nclose==="function") nclose();
+    if(typeof closeDrawer==="function" && $("dw")) closeDrawer();
+    if($("payv")) $("payv").remove();
+    if($("otpv")) $("otpv").remove();
+    if($("chatv")) $("chatv").remove();
+    if($("sumv")) $("sumv").classList.remove("show");
+    if($("drv-offline-bar")) $("drv-offline-bar").remove();
     localStorage.removeItem("fg_driver_session");
     localStorage.removeItem("fg_driver_ph");
+    localStorage.removeItem("fg_driver_active_trip");
+    localStorage.removeItem("fg_driver_online");
+    localStorage.removeItem("fg_driver_offer");
     localStorage.removeItem("fgdb");
     localStorage.removeItem("fg_drv_push_tok");
     Object.keys(localStorage).forEach(function(k){
@@ -1387,13 +1463,87 @@ function eKey(){return "fgearn_"+(S.ph||"guest")}
 function eLoad(){try{ES=JSON.parse(localStorage.getItem(eKey())||"null")||{trips:[]}}catch(e){ES={trips:[]}}if(!ES.trips)ES.trips=[]}
 function eSave(){try{localStorage.setItem(eKey(),JSON.stringify(ES))}catch(e){}}
 function dk(d){d=d||new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function tripFee(x){return Number.isFinite(Number(x&&x.fee)) ? Number(x.fee) : Math.round(((+x.f||0)*COMM)*100)/100}
+function tripTip(x){return Math.max(0, Number((x&&x.tip)||0))}
+function tripNet(x){return Number.isFinite(Number(x&&x.net)) ? Number(x.net) : Math.round((((+x.f||0) - tripFee(x)) + tripTip(x))*100)/100}
 function sumTrips(fn){return ES.trips.filter(fn).reduce(function(a,x){return a+(+x.f||0)},0)}
+function sumTips(fn){return ES.trips.filter(fn).reduce(function(a,x){return a+tripTip(x)},0)}
+function sumFees(fn){return ES.trips.filter(fn).reduce(function(a,x){return a+tripFee(x)},0)}
+function sumNet(fn){return ES.trips.filter(fn).reduce(function(a,x){return a+tripNet(x)},0)}
+function upsertEarnedTrip(rec){
+  if(!rec) return;
+  var fare = Number(rec.f||0), tip = Math.max(0, Number(rec.tip||0));
+  var fee = Number.isFinite(Number(rec.fee)) ? Number(rec.fee) : Math.round(fare*COMM*100)/100;
+  var net = Number.isFinite(Number(rec.net)) ? Number(rec.net) : Math.round(((fare - fee) + tip)*100)/100;
+  var norm = {
+    id: rec.id || Date.now(),
+    rid: rec.rid || "",
+    a: rec.a || "Pickup",
+    b: rec.b || "Drop",
+    km: Number(rec.km)||0,
+    f: fare,
+    tip: tip,
+    fee: fee,
+    net: net,
+    totalPaid: Number.isFinite(Number(rec.totalPaid)) ? Number(rec.totalPaid) : (fare + tip),
+    m: String(rec.m||"cash").toLowerCase(),
+    ts: rec.ts || Date.now(),
+    d: rec.d || dk()
+  };
+  var idx = norm.rid ? ES.trips.findIndex(function(x){ return x.rid && x.rid===norm.rid; }) : -1;
+  if(idx >= 0) ES.trips[idx] = Object.assign({}, ES.trips[idx], norm);
+  else ES.trips.push(norm);
+  eSave();
+}
+function recomputeDayMetrics(){
+  var k=dk();
+  var dayRows = ES.trips.filter(function(x){return x.d===k});
+  S.earn = Math.round(dayRows.reduce(function(a,x){return a+(+x.f||0)},0)*100)/100;
+  S.tipToday = Math.round(dayRows.reduce(function(a,x){return a+tripTip(x)},0)*100)/100;
+  S.feeToday = Math.round(dayRows.reduce(function(a,x){return a+tripFee(x)},0)*100)/100;
+  S.netToday = Math.round(dayRows.reduce(function(a,x){return a+tripNet(x)},0)*100)/100;
+  S.n = dayRows.length;
+  H = ES.trips.slice().reverse();
+}
 function eInit(){
   eLoad();
-  var k=dk();
-  S.earn=sumTrips(function(x){return x.d===k});
-  S.n=ES.trips.filter(function(x){return x.d===k}).length;
-  H=ES.trips.slice().reverse();
+  recomputeDayMetrics();
+}
+var _lastEarnSync = 0;
+function syncServerEarnings(force, cb){
+  if(!S.ph || !getDriverToken()) return cb && cb();
+  var now = Date.now();
+  if(!force && now - _lastEarnSync < 2500) return cb && cb();
+  _lastEarnSync = now;
+  api("GET","/api/driver/earnings?phone="+encodeURIComponent(S.ph),null,function(res){
+    var rows = (res && (res.recentTrips || res.trips)) || [];
+    if(res && !res.err && Array.isArray(rows)){
+      rows.forEach(function(tr){
+        var rawTime = tr.time || tr.completedAt || "";
+        var dt = rawTime && !isNaN(Date.parse(rawTime)) ? new Date(rawTime) : new Date();
+        var rId = tr.id || tr.rideId || "";
+        upsertEarnedTrip({
+          id: rId || Date.now(),
+          rid: rId,
+          a: tr.pickup || "Pickup",
+          b: tr.drop || tr.destination || "Drop",
+          km: Number(tr.distanceKm)||0,
+          f: Number(tr.fare)||0,
+          tip: Number(tr.tipAmount)||0,
+          fee: Number(tr.platformFee),
+          net: Number(tr.net != null ? tr.net : tr.driverEarnings),
+          totalPaid: Number(tr.grossCollected != null ? tr.grossCollected : tr.totalPaid),
+          m: tr.paymentMethod || "cash",
+          ts: dt.getTime(),
+          d: dk(dt)
+        });
+      });
+      recomputeDayMetrics();
+      stats();
+      hist();
+    }
+    if(cb) cb(res);
+  });
 }
 
 /* ---------- Screen Switcher ---------- */
@@ -1465,7 +1615,15 @@ function dismissSplash(){
   if(!checkSavedSession()) go("s-auth");
 }
 $("s-splash").onclick = dismissSplash;
-setTimeout(dismissSplash, 1650);
+try{
+  if(localStorage.getItem("fg_driver_session") && localStorage.getItem("fg_driver_ph") && getDriverToken()){
+    dismissSplash();
+  } else {
+    setTimeout(dismissSplash, 250);
+  }
+}catch(e){
+  setTimeout(dismissSplash, 250);
+}
 
 /* ---------- 2. AUTHENTICATION ---------- */
 var authMode = "login";
@@ -2059,6 +2217,15 @@ function enter(){
   loadRt();
   getDriverSocket();
   registerDriverPush();
+  try{
+    var savedOn = JSON.parse(localStorage.getItem("fg_driver_online")||"null");
+    if(savedOn && savedOn.on){
+      if(savedOn.shiftStart) S.shiftStart = Number(savedOn.shiftStart) || Date.now();
+      online(true);
+    }
+  }catch(e){}
+  restoreActiveTrip();
+  syncServerEarnings(true);
   clearInterval(S.rtp);
   S.rtp = setInterval(loadRt, 30000);
   setTimeout(function(){ if(MP) MP.invalidateSize(); }, 250);
@@ -2066,10 +2233,11 @@ function enter(){
 }
 
 function stats(){
-  if($("sE")) $("sE").textContent = inr(S.earn);
+  recomputeDayMetrics();
+  if($("sE")) $("sE").textContent = inr(S.netToday != null ? S.netToday : S.earn);
   if($("sT")) $("sT").textContent = S.n;
-  if($("gpt")) $("gpt").innerHTML = svgIcon("target",13,"margin-right:4px;color:#F5C400") + " " + inr(S.earn);
-  if($("gpb")) $("gpb").style.width = Math.min(100, S.earn / GOAL * 100) + "%";
+  if($("gpt")) $("gpt").innerHTML = svgIcon("target",13,"margin-right:4px;color:#F5C400") + " " + inr(S.netToday != null ? S.netToday : S.earn);
+  if($("gpb")) $("gpb").style.width = Math.min(100, (S.netToday != null ? S.netToday : S.earn) / GOAL * 100) + "%";
   if($("trip-cnt-lbl")) $("trip-cnt-lbl").textContent = H.length + " " + t("Trips");
   renderEarn();
 }
@@ -2143,6 +2311,9 @@ function online(v){
   S.on = !!v;
   if(v && !S.shiftStart) S.shiftStart = Date.now();
   if(!v) S.shiftStart = null;
+  try{
+    localStorage.setItem("fg_driver_online", JSON.stringify({ on: S.on, shiftStart: S.shiftStart || null }));
+  }catch(e){}
   updateShiftClock();
   txt();
   hot(v);
@@ -2166,7 +2337,7 @@ function online(v){
 $("go").onclick = function(){ if(!S.trip) online(!S.on); };
 
 /* ---------- Live Map (Leaflet via LF noConflict) ---------- */
-var MP=null, MK=null, HZ=[], LF=null;
+var MP=null, MK=null, CM=null, HRL=null, HZ=[], LF=null;
 function mapLib(cb){
   if(window.LF && window.LF.map) return cb();
   if(window.L && window.L.noConflict){
@@ -2234,7 +2405,7 @@ function mapInit(){
     if(window.ResizeObserver && $("rmap")){
       try{ new ResizeObserver(function(){ if(MP) MP.invalidateSize(); }).observe($("rmap")); }catch(e){}
     }
-    setTimeout(function(){MP.invalidateSize();mapMove();if(S.on)hot(1)},220);
+    setTimeout(function(){MP.invalidateSize();mapMove();if(S.on)hot(1);mapSyncRide(true);},220);
   });
 }
 function mapMove(){
@@ -2242,6 +2413,48 @@ function mapMove(){
   var c=[S.loc.lat,S.loc.lng];
   if(MK) MK.setLatLng(c);
   if(!S.pan){ MP.setView(c,15); S.pan=1; }
+  mapSyncRide(false);
+}
+function mapSyncRide(fit){
+  if(!MP || !LF) return;
+  var gp = $("trip-gps-pill");
+  if(!S.trip){
+    if(CM){ try{MP.removeLayer(CM);}catch(e){} CM=null; }
+    if(HRL){ try{MP.removeLayer(HRL);}catch(e){} HRL=null; }
+    if(gp){ gp.className="hide"; gp.textContent=""; }
+    return;
+  }
+  var isDrop = (S.step >= 3);
+  var pt = isDrop
+    ? (S.dk && S.dk[0] && S.dk[1] ? [+S.dk[0], +S.dk[1]] : null)
+    : (S.custLoc && S.custLoc.lat && S.custLoc.lng ? [+S.custLoc.lat, +S.custLoc.lng] : (S.pk && S.pk[0] && S.pk[1] ? [+S.pk[0], +S.pk[1]] : null));
+  if(!pt) return;
+  var isLiveCust = !isDrop && !!(S.custLoc && S.custLoc.lat && S.custLoc.lng);
+  var lbl = isDrop ? "Drop" : (isLiveCust ? "Customer Live" : "Pickup Pin");
+  var bg = isDrop ? "#5427A8" : (isLiveCust ? "#0EA5E9" : "#16A34A");
+  var pinHtml = '<div style="position:relative;display:flex;flex-direction:column;align-items:center">' +
+    '<div style="background:'+bg+';color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.28);margin-bottom:3px;border:1.5px solid #fff">'+lbl+'</div>' +
+    '<div style="width:16px;height:16px;border-radius:50%;background:'+bg+';border:3px solid #fff;box-shadow:0 0 0 4px '+(isDrop?'rgba(84,39,168,0.25)':(isLiveCust?'rgba(14,165,233,0.3)':'rgba(22,163,74,0.28)'))+'"></div>' +
+    '</div>';
+  var ic = LF.divIcon({className:"",html:pinHtml,iconSize:[92,38],iconAnchor:[46,30]});
+  if(CM){ CM.setLatLng(pt); CM.setIcon(ic); }
+  else { CM = LF.marker(pt,{icon:ic}).addTo(MP); }
+  if(S.loc && S.loc.lat){
+    var me = [S.loc.lat, S.loc.lng];
+    var lineOpts = {color:bg,weight:4,dashArray:isLiveCust?null:"6 8",opacity:0.88};
+    if(HRL){ HRL.setLatLngs([me,pt]); HRL.setStyle(lineOpts); }
+    else { HRL = LF.polyline([me,pt],lineOpts).addTo(MP); }
+    if(fit){
+      try{ MP.fitBounds([me,pt],{padding:[34,34],maxZoom:16}); S.pan=1; }catch(e){}
+    }
+  }
+  if(gp){
+    gp.className = "";
+    gp.style.background = isDrop ? "rgba(243,238,255,0.96)" : (isLiveCust ? "rgba(224,242,254,0.96)" : "rgba(236,253,245,0.96)");
+    gp.style.color = isDrop ? "#5427A8" : (isLiveCust ? "#0369A1" : "#15803D");
+    gp.style.border = "1px solid " + (isDrop ? "#C4B5FD" : (isLiveCust ? "#38BDF8" : "#86EFAC"));
+    gp.textContent = isDrop ? "Navigating to Drop" : (isLiveCust ? "● Customer GPS Live" : "● Pickup Pin Ready");
+  }
 }
 function hot(on){
   if(!MP || !LF) return;
@@ -2392,28 +2605,47 @@ function updateLocBanner(source, note){
     lb.innerHTML = "";
   } else {
     lb.className = "";
-    lb.style.cssText = "position:absolute;top:10px;left:10px;z-index:800;background:rgba(254,243,199,0.95);color:#92400E;border:1px solid #F59E0B;border-radius:10px;padding:4px 9px;font-size:11px;font-weight:800;max-width:210px";
+    lb.style.cssText = "position:absolute;inset:auto;top:10px;left:10px;z-index:800;background:rgba(254,243,199,0.95);color:#92400E;border:1px solid #F59E0B;border-radius:10px;padding:4px 9px;font-size:11px;font-weight:800;max-width:210px;height:auto;width:auto";
     lb.textContent = note || "Approximate zone · Enable GPS";
   }
 }
 
+var _lastGpsFixAt = 0;
+var _gpsWatchdog = null;
+
 function onLivePosition(coords, forceCenter){
   if(!coords || !Number.isFinite(Number(coords.latitude)) || !Number.isFinite(Number(coords.longitude))) return;
+  _lastGpsFixAt = Date.now();
   S.loc = { lat: Number(coords.latitude), lng: Number(coords.longitude), heading: Number(coords.heading)||0 };
   updateLocBanner("gps");
   if(forceCenter) S.pan = 0;
   mapMove();
   var now = Date.now();
-  if((S.ph || (S.me && S.me.phone)) && (forceCenter || S.on) && (now - _lastPushAt > 4000)){
+  var minInterval = S.trip ? 900 : 3000;
+  if((S.ph || (S.me && S.me.phone)) && (forceCenter || S.on || S.trip) && (now - _lastPushAt > minInterval)){
     _lastPushAt = now;
+    var dPh = S.ph || (S.me && S.me.phone);
+    var sk = getDriverSocket();
+    if(S.trip && S.rid && sk && sk.connected){
+      sk.emit("driver:telemetry",{
+        rideId: S.rid,
+        driverId: "DRV-" + dPh.slice(-4),
+        phone: dPh,
+        coords: S.loc
+      });
+    }
     pushLoc();
   }
 }
 
 function onGpsFailure(err){
-  if(S.locSource === "gps") return;
-  var denied = err && (err.code === 1 || /denied/i.test(String(err.message||"")));
-  updateLocBanner("approx", denied ? "GPS permission denied · Approximate zone" : "GPS signal unavailable · Approximate zone");
+  var denied = err && (err.code === 1 || /denied|permission/i.test(String(err.message||"")));
+  updateLocBanner(
+    "approx",
+    denied
+      ? t("GPS permission denied · Turn on Location")
+      : (S.trip ? t("GPS disabled mid-trip · Enable Location") : t("GPS signal unavailable · Approximate zone"))
+  );
 }
 
 function startAutoGps(forceCenter){
@@ -2421,12 +2653,12 @@ function startAutoGps(forceCenter){
     var capGeo = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Geolocation;
     if(capGeo && capGeo.requestPermissions){
       capGeo.requestPermissions().then(function(){
-        return capGeo.getCurrentPosition({enableHighAccuracy:true,timeout:10000});
+        return capGeo.getCurrentPosition({enableHighAccuracy:true,timeout:8000});
       }).then(function(pos){
         if(pos && pos.coords) onLivePosition(pos.coords, forceCenter);
       }).catch(onGpsFailure);
       if(!_capGpsWatchId && capGeo.watchPosition){
-        _capGpsWatchId = capGeo.watchPosition({enableHighAccuracy:true,timeout:10000}, function(pos, err){
+        _capGpsWatchId = capGeo.watchPosition({enableHighAccuracy:true,timeout:8000}, function(pos, err){
           if(pos && pos.coords) onLivePosition(pos.coords, false);
           else if(err) onGpsFailure(err);
         });
@@ -2436,14 +2668,24 @@ function startAutoGps(forceCenter){
   if(navigator.geolocation){
     navigator.geolocation.getCurrentPosition(function(p){
       if(p && p.coords) onLivePosition(p.coords, forceCenter);
-    },onGpsFailure,{enableHighAccuracy:true,timeout:8000,maximumAge:4000});
+    },onGpsFailure,{enableHighAccuracy:true,timeout:6000,maximumAge:3000});
     if(_gpsWatchId === null){
       _gpsWatchId = navigator.geolocation.watchPosition(function(p){
         if(p && p.coords) onLivePosition(p.coords, false);
-      },onGpsFailure,{enableHighAccuracy:true,maximumAge:5000,timeout:12000});
+      },onGpsFailure,{enableHighAccuracy:true,maximumAge:1000,timeout:6000});
     }
   } else {
     onGpsFailure({ message: "Geolocation unsupported" });
+  }
+  if(!_gpsWatchdog){
+    _gpsWatchdog = setInterval(function(){
+      if(!S.trip || !S.ph) return;
+      if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(function(p){
+          if(p && p.coords) onLivePosition(p.coords, false);
+        }, onGpsFailure, {enableHighAccuracy:true,timeout:4500,maximumAge:2500});
+      }
+    }, 5000);
   }
 }
 startAutoGps(true);
@@ -2479,6 +2721,7 @@ function acceptIncomingOffer(x){
   S.cp = x.cp || x.riderPhone || "";
   S.pk = x.pickupCoords ? [x.pickupCoords.lat||10.3644, x.pickupCoords.lng||77.9702] : (x.plat ? [x.plat,x.plng] : [10.3644,77.9702]);
   S.dk = x.destinationCoords ? [x.destinationCoords.lat||10.3812, x.destinationCoords.lng||77.9480] : (x.dlat ? [x.dlat,x.dlng] : [10.3812,77.9480]);
+  S.custLoc = (x.telematics && x.telematics.customerCoords) || x.customerCoords || null;
   showOfferSheet();
 }
 function pollOnce(){
@@ -2486,6 +2729,10 @@ function pollOnce(){
   var dPh = S.ph || (S.me && S.me.phone) || "9876543210";
   var dId = "DRV-" + dPh.slice(-4);
   api("GET","/api/driver/"+dPh+"/ride?driverId="+dId+"&vt="+encodeURIComponent(activeVtFilter()),null,function(r){
+    if(r && r.busyRideId && !S.trip){
+      restoreActiveTrip();
+      return;
+    }
     var x = r && r.ride;
     if(x && x.status==="offered") acceptIncomingOffer(x);
   });
@@ -2564,6 +2811,14 @@ function getDriverSocket(){
       if(S.rid) socket.emit("ride:subscribe", S.rid);
     });
     socket.on("ride:offer_broadcast", acceptIncomingOffer);
+    socket.on("passenger:telematics", function(d){
+      if(!d || !d.customerCoords || (S.rid && d.rideId && d.rideId !== S.rid)) return;
+      var lat = Number(d.customerCoords.lat), lng = Number(d.customerCoords.lng);
+      if(!isFinite(lat) || !isFinite(lng)) return;
+      S.custLoc = { lat: lat, lng: lng, updatedAt: d.customerCoords.updatedAt || "" };
+      mapSyncRide(false);
+      if(NM && NCM){ try{ NCM.setLatLng([lat, lng]); }catch(e){} }
+    });
     socket.on("ride:chat_message", function(msg){
       if(!msg || (S.rid && msg.rideId && msg.rideId!==S.rid)) return;
       appendDriverChatMsg(msg);
@@ -2585,14 +2840,41 @@ function getDriverSocket(){
       }
       prof();
     });
+    socket.on("ride:payment_updated", function(data){
+      if(!data) return;
+      if(data.paymentStatus === "Paid" && (data.rideId || S.rid)){
+        upsertEarnedTrip({
+          id: data.rideId || S.rid,
+          rid: data.rideId || S.rid,
+          a: (S.r && S.r[0]) || "Pickup",
+          b: (S.r && S.r[1]) || "Drop",
+          km: (S.r && S.r[2]) || 0,
+          f: Number(data.fare || (S.r && S.r[3]) || 0),
+          tip: Number(data.tipAmount || 0),
+          fee: Number(data.platformFee),
+          net: Number(data.driverEarnings),
+          totalPaid: Number(data.totalPaid),
+          m: String(data.paymentMethod || "upi").toLowerCase(),
+          ts: Date.now(),
+          d: dk()
+        });
+        stats();
+        hist();
+        syncServerEarnings(true);
+        window.dispatchEvent(new CustomEvent("fg:ride_payment_updated", { detail: data }));
+      }
+    });
     socket.on("ride:cancelled", function(data){
       if(S.rid && (data&& (data.rideId===S.rid || data.id===S.rid))){
+        if(data && data.cancelledBy === "driver") return;
+        clearActiveTrip();
         clearInterval(S.tm); clearInterval(S.waitInt);
         sheet(""); ringStop();
         if($("otpv")) $("otpv").remove();
         if($("chatv")) $("chatv").remove();
         nclose();
-        S.trip=null; S.offer=null; S.r=null; S.rid=null; S.chatMsgs=[]; S.chatUnread=0;
+        S.trip=null; S.offer=null; S.r=null; S.rid=null; S.custLoc=null; S.chatMsgs=[]; S.chatUnread=0;
+        mapSyncRide(false);
         toast(t("Ride has been cancelled by passenger."));
         online(true);
       }
@@ -2635,6 +2917,7 @@ function sheet(h){
 
 function declineOffer(){
   clearInterval(S.tm);
+  try{ localStorage.removeItem("fg_driver_offer"); }catch(e){}
   var curRid = S.rid;
   if(curRid) S.declined[curRid] = 1;
   var dPh = S.ph || (S.me&&S.me.phone) || "9876543210";
@@ -2644,14 +2927,27 @@ function declineOffer(){
   online(true);
 }
 
-function showOfferSheet(){
+function showOfferSheet(restoredSec){
   if(!S.on || S.trip || !S.offer) return;
-  var r = S.offer, sec = 15;
+  var r = S.offer, sec = (typeof restoredSec === "number" && restoredSec > 0) ? Math.min(15, Math.ceil(restoredSec)) : 15;
   S.r = r;
+  try{
+    localStorage.setItem("fg_driver_offer", JSON.stringify({
+      rid: S.rid,
+      offer: S.offer,
+      rn: S.rn || "Passenger",
+      rd: S.rd || 1.2,
+      cp: S.cp || "",
+      pk: S.pk || null,
+      dk: S.dk || null,
+      custLoc: S.custLoc || null,
+      expiresAt: Date.now() + sec * 1000
+    }));
+  }catch(e){}
   var net = Math.round(r[3] * (1 - COMM));
   sheet(
     '<div class="row"><div><b style="font-size:16px;color:var(--p)">'+t("New ride request")+'</b> <span class="doc-pill" style="margin-left:6px">'+esc(String(r[4]||"Sedan").toUpperCase())+'</span></div>'+
-    '<b id="cd" class="num" style="font-size:16px;color:var(--red)">15s</b></div>'+
+    '<b id="cd" class="num" style="font-size:16px;color:var(--red)">'+sec+'s</b></div>'+
     '<div class="bar"><i id="br"></i></div>'+
     '<div class="route">'+
       '<div>'+esc(t(r[0]))+'<small>Pickup &middot; '+(S.rd||1.2)+' km away</small></div>'+
@@ -2668,15 +2964,15 @@ function showOfferSheet(){
   );
   ringStart();
   $("no").onclick = declineOffer;
+  var acceptBusy = 0;
   $("yes").onclick = function(){
+    if(acceptBusy) return;
+    acceptBusy = 1;
     clearInterval(S.tm);
     var curRid = S.rid; if(!curRid) return;
     var curOffer = S.offer ? S.offer.slice() : null;
-    S.offer = null;
-    if(curOffer) S.r = curOffer;
-    S.chatMsgs = []; S.chatUnread = 0;
-    var sk = getDriverSocket();
-    if(sk && sk.connected && curRid) sk.emit("ride:subscribe", curRid);
+    $("yes").disabled = true;
+    $("yes").textContent = t("Accepting...");
     var dPh = S.ph || (S.me&&S.me.phone) || "9876543210";
     api("POST","/api/ride/"+curRid+"/accept",{
       ph:dPh,
@@ -2687,8 +2983,28 @@ function showOfferSheet(){
       rating:4.8,
       coords:S.loc||{lat:10.3673,lng:77.9803},
       fare:curOffer?curOffer[3]:undefined
-    },function(){});
-    trip(0);
+    },function(res){
+      acceptBusy = 0;
+      if(!res || res.err || !res.ok){
+        ringStop();
+        sheet("");
+        S.offer = null; S.r = null; S.rid = null;
+        toast((res && res.error) || t("Ride is no longer available or you already have an active trip."));
+        if(res && res.activeRideId){ restoreActiveTrip(); }
+        else { online(true); }
+        return;
+      }
+      S.offer = null;
+      try{ localStorage.removeItem("fg_driver_offer"); }catch(e){}
+      if(curOffer) S.r = curOffer;
+      S.chatMsgs = []; S.chatUnread = 0;
+      var sk = getDriverSocket();
+      if(sk && sk.connected && curRid) sk.emit("ride:subscribe", curRid);
+      if(res && res.ride && res.ride.telematics && res.ride.telematics.customerCoords){
+        S.custLoc = res.ride.telematics.customerCoords;
+      }
+      trip(0);
+    });
   };
   clearInterval(S.tm);
   S.tm = setInterval(function(){
@@ -2707,23 +3023,189 @@ function callCust(){
   });
 }
 
+function saveActiveTrip(step){
+  try{
+    if(!S.rid || !S.trip){ localStorage.removeItem("fg_driver_active_trip"); return; }
+    var effStep = typeof step === "number" ? step : (S.step || 0);
+    localStorage.setItem("fg_driver_active_trip", JSON.stringify({
+      rid: S.rid,
+      r: S.r,
+      rn: S.rn || "Passenger",
+      cp: S.cp || "",
+      pk: S.pk || null,
+      dk: S.dk || null,
+      custLoc: S.custLoc || null,
+      step: effStep,
+      otpOpen: effStep === 2,
+      waitSec: typeof S.waitSec === "number" ? S.waitSec : 300,
+      waitEndAt: S.waitEndAt || null,
+      savedAt: Date.now()
+    }));
+  }catch(e){}
+}
+
+function clearActiveTrip(){
+  S.waitEndAt = null;
+  try{ localStorage.removeItem("fg_driver_active_trip"); }catch(e){}
+}
+
+function setDriverOfflineBanner(show, msg){
+  var ex = $("drv-offline-bar");
+  if(!show){
+    if(ex) ex.remove();
+    return;
+  }
+  if(!ex){
+    $("app").insertAdjacentHTML("beforeend",
+      '<div id="drv-offline-bar" role="alert" style="position:fixed;top:calc(6px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:9990;background:#991B1B;color:#FFFFFF;border:1.5px solid #F5C400;border-radius:12px;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:800;box-shadow:0 8px 24px rgba(0,0,0,0.3)">'+
+        '<span id="drv-offline-msg"></span>'+
+        '<button type="button" id="drv-offline-retry" style="min-height:36px;padding:4px 10px;border-radius:8px;border:none;background:#F5C400;color:#24153F;font-weight:900;font-size:11px;cursor:pointer">Retry Sync</button>'+
+      '</div>'
+    );
+    if($("drv-offline-retry")){
+      $("drv-offline-retry").onclick = function(){ restoreActiveTrip(true); syncServerEarnings(true); };
+    }
+  }
+  if($("drv-offline-msg")) $("drv-offline-msg").textContent = msg || "Offline — showing last synced trip state.";
+}
+
+function restoreCachedOfferIfValid(){
+  if(!S.on || S.trip || S.offer) return;
+  try{
+    var co = JSON.parse(localStorage.getItem("fg_driver_offer")||"null");
+    if(co && co.rid && co.offer && co.expiresAt && co.expiresAt > Date.now() + 1000){
+      S.rid = co.rid;
+      S.offer = co.offer;
+      S.rn = co.rn || "Passenger";
+      S.rd = co.rd || 1.2;
+      S.cp = co.cp || "";
+      S.pk = co.pk || null;
+      S.dk = co.dk || null;
+      S.custLoc = co.custLoc || null;
+      showOfferSheet(Math.ceil((co.expiresAt - Date.now()) / 1000));
+    } else {
+      localStorage.removeItem("fg_driver_offer");
+    }
+  }catch(e){}
+}
+
+function restoreActiveTrip(forceRefresh){
+  if(!S.ph || !getDriverToken()) return;
+  if(S.trip && !forceRefresh) return;
+  var cached = null;
+  try{ cached = JSON.parse(localStorage.getItem("fg_driver_active_trip")||"null"); }catch(e){}
+  var q = cached && cached.rid ? ("?rideId="+encodeURIComponent(cached.rid)) : "";
+  api("GET","/api/driver/"+encodeURIComponent(S.ph)+"/active-ride"+q,null,function(res){
+    if(!res || (!res.ok && !res.success) || !res.ride){
+      if(!res || res.err || (!res.ok && !res.success)){
+        if(cached && cached.rid && !S.trip){
+          S.rid = cached.rid;
+          S.r = cached.r || ["Pickup","Destination",5,180];
+          S.rn = cached.rn || "Customer";
+          S.cp = cached.cp || "";
+          S.pk = cached.pk || [10.3673,77.9803];
+          S.dk = cached.dk || [10.3812,77.9480];
+          S.custLoc = cached.custLoc || null;
+          S.waitEndAt = cached.waitEndAt || null;
+          if(cached.waitEndAt) S.waitSec = Math.floor((cached.waitEndAt - Date.now())/1000);
+          setDriverOfflineBanner(true, "Offline — Last synced trip "+cached.rid+". Reconnect to sync.");
+          if(cached.step === 4) payUI();
+          else trip(typeof cached.step === "number" ? cached.step : 0, { restored: true });
+        }
+        return;
+      }
+      setDriverOfflineBanner(false);
+      if(res.terminalStatus){
+        clearActiveTrip();
+        clearInterval(S.tm); clearInterval(S.waitInt);
+        sheet(""); ringStop();
+        if($("otpv")) $("otpv").remove();
+        if($("payv")) $("payv").remove();
+        if($("chatv")) $("chatv").remove();
+        S.trip=null; S.offer=null; S.r=null; S.rid=null; S.custLoc=null; S.tip=0;
+        mapSyncRide(false);
+        syncServerEarnings(true);
+        toast(res.terminalStatus === "cancelled" ? t("Ride was cancelled.") : t("Trip payment settled. Earnings updated."));
+      } else {
+        restoreCachedOfferIfValid();
+      }
+      return;
+    }
+    setDriverOfflineBanner(false);
+    var rd = res.ride;
+    var step = 0;
+    if(rd.status === "driver_arrived") step = (cached && cached.rid === rd.id && cached.otpOpen) ? 2 : 1;
+    else if(rd.status === "trip_in_progress" || rd.status === "trip_started" || rd.status === "in_progress") step = 3;
+    else if(rd.status === "completed") step = 4;
+
+    // Skip redundant UI rebuild if already in sync on same ride & step
+    if(S.trip && S.rid === rd.id && S.step === step) return;
+
+    S.rid = rd.id;
+    S.r = [rd.pickup || "Pickup", rd.drop || "Destination", Number(rd.km) || 5, Number(rd.fare) || 180];
+    S.rn = rd.rn || "Customer";
+    S.cp = rd.cp || "";
+    S.pk = [Number(rd.plat) || 10.3673, Number(rd.plng) || 77.9803];
+    S.dk = [Number(rd.dlat) || 10.3812, Number(rd.dlng) || 77.9480];
+    S.custLoc = rd.customerCoords || null;
+    S.tip = Number(rd.tipAmount) || 0;
+    if(rd.arrivedAt){
+      S.waitEndAt = new Date(rd.arrivedAt).getTime() + 300000;
+      S.waitSec = Math.floor((S.waitEndAt - Date.now())/1000);
+    } else if(cached && cached.waitEndAt){
+      S.waitEndAt = cached.waitEndAt;
+      S.waitSec = Math.floor((S.waitEndAt - Date.now())/1000);
+    }
+    if(step === 4){
+      S.trip = 1;
+      S.step = 4;
+      saveActiveTrip(4);
+      payUI();
+      return;
+    }
+    if(!S.on){
+      S.on = true;
+      if(!S.shiftStart) S.shiftStart = Date.now();
+      txt();
+    }
+    var sk = getDriverSocket();
+    if(sk && sk.connected && S.rid) sk.emit("ride:subscribe", S.rid);
+    trip(step, { restored: true });
+  });
+}
+
 function formatWait(s){
   var abs=Math.abs(s), m=("0"+Math.floor(abs/60)).slice(-2), sc=("0"+(abs%60)).slice(-2);
   return (s<0?"+" : "") + m + ":" + sc;
 }
 
-function trip(step){
+function trip(step, opts){
+  var restored = Boolean(opts && opts.restored);
   var r = S.r || ["Pickup","Drop",5,180];
   S.trip = 1;
+  S.step = step;
   clearInterval(S.waitInt);
 
   if(step===1){
-    if(S.rid) api("POST","/api/ride/"+S.rid+"/arrived",{ph:S.ph},function(){});
-    S.waitSec = 300; // 5-minute Red Taxi complimentary waiting timer
+    if(!restored){
+      if(S.rid) api("POST","/api/ride/"+S.rid+"/arrived",{ph:S.ph},function(){});
+      S.waitSec = 300; // 5-minute Red Taxi complimentary waiting timer
+      S.waitEndAt = Date.now() + 300000;
+    } else if(S.waitEndAt){
+      S.waitSec = Math.floor((S.waitEndAt - Date.now())/1000);
+    } else if(typeof S.waitSec !== "number"){
+      S.waitSec = 300;
+    }
   }
+  saveActiveTrip(step);
+  mapSyncRide(true);
   if(step===2){ sheet(""); return otpUI(); }
   if(step===4){
-    if(S.rid) api("POST","/api/ride/"+S.rid+"/complete",{ph:S.ph},function(){});
+    if(!restored && S.rid) api("POST","/api/ride/"+S.rid+"/complete",{ph:S.ph},function(res){
+      if(res && res.ride){
+        S.tip = Number(res.tipAmount ?? res.ride.tipAmount ?? 0);
+      }
+    });
     sheet("");
     return payUI();
   }
@@ -2744,10 +3226,13 @@ function trip(step){
       '<span style="color:var(--p);font-weight:900">'+inr(r[3])+' &middot; &#9733; 4.9</span>'+
     '</div>'+
     '<div class="btns">'+
-      '<button type="button" class="btn soft" id="nv" style="flex:0 0 92px">'+svgIcon("map",16,"margin-right:4px")+t("Route")+'</button>'+
-      '<button type="button" class="btn soft" id="chbtn" style="flex:0 0 54px;position:relative" aria-label="Chat with Passenger">'+svgIcon("chat",17)+(S.chatUnread?'<span class="chat-bdg">'+S.chatUnread+'</span>':'')+'</button>'+
-      '<button type="button" class="btn soft" id="cl" style="flex:0 0 54px" aria-label="Call Passenger">'+svgIcon("phone",17)+'</button>'+
-      '<button type="button" class="btn" id="nx">'+esc(lbl[1])+'</button>'+
+      '<button type="button" class="btn soft" id="nv" style="flex:0 0 92px;min-height:48px">'+svgIcon("map",16,"margin-right:4px")+t("Route")+'</button>'+
+      '<button type="button" class="btn soft" id="chbtn" style="flex:0 0 54px;min-height:48px;position:relative" aria-label="Chat with Passenger">'+svgIcon("chat",17)+(S.chatUnread?'<span class="chat-bdg">'+S.chatUnread+'</span>':'')+'</button>'+
+      '<button type="button" class="btn soft" id="cl" style="flex:0 0 54px;min-height:48px" aria-label="Call Passenger">'+svgIcon("phone",17)+'</button>'+
+      '<button type="button" class="btn" id="nx" style="min-height:48px">'+esc(lbl[1])+'</button>'+
+    '</div>'+
+    '<div style="margin-top:8px" id="drv-cx-wrap">'+
+      '<button type="button" class="btn soft" id="drv-cx" style="min-height:48px;color:var(--red);border:1px solid #FECACA;background:#FFF5F5">'+t("Cancel Ride")+'</button>'+
     '</div>'
   );
 
@@ -2765,6 +3250,64 @@ function trip(step){
   $("chbtn").onclick = openTripChat;
   $("cl").onclick = callCust;
   $("nx").onclick = function(){ trip(step===0 ? 1 : (step===1 ? 2 : 4)); };
+  function bindCancelFlow(){
+    var btn = $("drv-cx");
+    if(!btn) return;
+    btn.onclick = function(){
+      var wrap = $("drv-cx-wrap");
+      if(!wrap) return;
+      var reasons = ["Customer not reachable", "Wrong pickup area", "Vehicle / emergency"];
+      var selReason = reasons[0];
+      wrap.innerHTML =
+        '<div style="background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:14px;padding:10px">'+
+          '<b style="font-size:13px;color:#991B1B;display:block;margin-bottom:6px">'+t("Confirm Driver Cancellation")+'</b>'+
+          '<div class="sel-chips" id="cx-reasons" style="margin-bottom:8px">'+
+            reasons.map(function(rs, idx){
+              return '<button type="button" class="sel-chip'+(idx===0?' on':'')+'" data-rs="'+esc(rs)+'" style="min-height:42px;font-size:11.5px;padding:6px 10px">'+esc(t(rs))+'</button>';
+            }).join("")+
+          '</div>'+
+          '<div class="err-msg" id="cx-err"></div>'+
+          '<div class="btns" style="margin-top:6px">'+
+            '<button type="button" class="btn soft" id="cx-keep" style="min-height:48px">'+t("Keep Ride")+'</button>'+
+            '<button type="button" class="btn red" id="cx-confirm" style="min-height:48px">'+t("Confirm Cancel")+'</button>'+
+          '</div>'+
+        '</div>';
+      qa("#cx-reasons button").forEach(function(b){
+        b.onclick = function(){
+          selReason = b.dataset.rs || reasons[0];
+          qa("#cx-reasons button").forEach(function(x){ x.classList.toggle("on", x===b); });
+        };
+      });
+      $("cx-keep").onclick = function(){
+        wrap.innerHTML = '<button type="button" class="btn soft" id="drv-cx" style="min-height:48px;color:var(--red);border:1px solid #FECACA;background:#FFF5F5">'+t("Cancel Ride")+'</button>';
+        bindCancelFlow();
+      };
+      $("cx-confirm").onclick = function(){
+        if(!S.rid) return;
+        $("cx-confirm").disabled = true;
+        $("cx-confirm").textContent = t("Cancelling...");
+        api("POST","/api/ride/"+S.rid+"/cancel",{ reason: selReason },function(res){
+          if(res && (res.ok || res.success)){
+            clearActiveTrip();
+            clearInterval(S.tm); clearInterval(S.waitInt);
+            sheet(""); ringStop();
+            if($("otpv")) $("otpv").remove();
+            if($("chatv")) $("chatv").remove();
+            nclose();
+            S.trip=null; S.offer=null; S.r=null; S.rid=null; S.custLoc=null; S.tip=0; S.chatMsgs=[]; S.chatUnread=0;
+            mapSyncRide(false);
+            toast(t("Ride cancelled. Passenger has been updated."));
+            online(true);
+          } else {
+            $("cx-confirm").disabled = false;
+            $("cx-confirm").textContent = t("Confirm Cancel");
+            $("cx-err").textContent = (res && res.error) || t("Unable to cancel ride right now.");
+          }
+        });
+      };
+    };
+  }
+  bindCancelFlow();
 }
 
 /* ---------- Live Driver <-> Passenger Two-Way Chat (#chatv) ---------- */
@@ -2911,10 +3454,10 @@ function otpUI(){
 }
 
 /* ---------- In-App Navigation Screen (#navv) ---------- */
-var NM=null, NT=null, DM=null, RL=null, NP=null, LR=0, trafficLayers=[];
+var NM=null, NT=null, DM=null, NCM=null, RL=null, NP=null, LR=0, trafficLayers=[];
 function clearTrafficLayers(){trafficLayers.forEach(function(l){try{NM.removeLayer(l)}catch(e){}});trafficLayers=[]}
 function hav(a,b){var R=6371,r=Math.PI/180,x=(b[0]-a[0])*r,y=(b[1]-a[1])*r,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(y/2)*Math.sin(y/2);return 2*R*Math.asin(Math.sqrt(h))}
-function nclose(){clearInterval(NT);NT=null;clearTrafficLayers();if(NM){try{NM.remove()}catch(e){}NM=null}if($("navv"))$("navv").remove()}
+function nclose(){clearInterval(NT);NT=null;clearTrafficLayers();NCM=null;if(NM){try{NM.remove()}catch(e){}NM=null}if($("navv"))$("navv").remove()}
 function navGo(isDrop){
   var c = isDrop ? S.dk : S.pk;
   if(!(c&&c[0]&&c[1])) c = isDrop ? [10.3812,77.9480] : [10.3644,77.9702];
@@ -2933,7 +3476,7 @@ function navGo(isDrop){
           '<div style="flex:1;min-width:0"><b style="display:block;font-size:14.5px">'+t(isDrop?"Navigate to drop":"Navigate to pickup")+'</b><small style="color:var(--muted);font-size:12px">'+esc(t(dest))+'</small></div>'+
         '</div>'+
         '<div class="nvc">'+
-          '<div class="row" style="margin-bottom:10px"><div><b id="neta" style="font-size:20px;color:var(--p)">-- min</b> <span id="ndist" style="color:var(--muted);font-weight:700;font-size:13px">Finding route...</span></div><button type="button" class="btn soft" id="nvk" style="width:auto;min-height:40px;padding:8px 12px" aria-label="Call">'+svgIcon("phone",16)+'</button></div>'+
+          '<div class="row" style="margin-bottom:10px"><div><b id="neta" style="font-size:20px;color:var(--p)">-- min</b> <span id="ndist" style="color:var(--muted);font-weight:700;font-size:13px">Finding route...</span></div><button type="button" class="btn soft" id="nvk" style="width:auto;min-width:48px;min-height:48px;padding:8px 14px" aria-label="Call">'+svgIcon("phone",16)+'</button></div>'+
           '<div class="btns"><button type="button" class="btn soft" id="nvg" style="flex:0 0 120px">Google Maps</button><button type="button" class="btn" id="nvgo">'+t(isDrop?"Complete Trip":"I have arrived")+'</button></div>'+
         '</div>'+
       '</div>'
@@ -2944,6 +3487,11 @@ function navGo(isDrop){
     RL = LF.polyline([me,NP],{color:"#5427A8",weight:6,dashArray:"8 10"}).addTo(NM);
     DM = LF.marker(me,{icon:LF.divIcon({className:"",html:'<div class="me"></div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(NM);
     LF.marker(NP).addTo(NM);
+    if(!isDrop){
+      var cPos = (S.custLoc && S.custLoc.lat && S.custLoc.lng) ? [+S.custLoc.lat, +S.custLoc.lng] : NP;
+      var cHtml = '<div style="background:#0EA5E9;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;border:1.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap">'+(S.custLoc?"Customer Live":"Customer")+'</div>';
+      NCM = LF.marker(cPos,{icon:LF.divIcon({className:"",html:cHtml,iconSize:[90,22],iconAnchor:[45,28]})}).addTo(NM);
+    }
     setTimeout(function(){NM.invalidateSize();NM.fitBounds([me,NP],{padding:[40,120],maxZoom:16})},180);
 
     function route(){
@@ -2983,25 +3531,37 @@ function navGo(isDrop){
 
 /* ---------- Collect Payment Screen (#payv) — Tokenized UPI / Cash Only (No Raw PAN/CVV) ---------- */
 function payUI(){
-  var r=S.r||["Pickup","Drop",5,180], fare=Number(r[3])||180, sel="cash", busy=0, paid=0;
+  var r=S.r||["Pickup","Drop",5,180], fare=Number(r[3])||180, tip=Math.max(0, Number(S.tip)||0), sel="cash", busy=0, paid=0;
+  var settledRid = S.rid || "";
   var UV="";
   var pendingTestOrderId="";
   if($("payv")) $("payv").remove();
   $("app").insertAdjacentHTML("beforeend",'<div id="payv"></div>');
   var PM={cash:[svgIcon("cash",20,"color:#159957"),"Cash","Collect cash from customer"],upi:[svgIcon("upi",20,"color:var(--p)"),"UPI","Customer pays via UPI ID or QR"]};
 
+  function calcNetSummary(fVal, tipVal){
+    var feeVal = Math.round(fVal * COMM * 100) / 100;
+    return {
+      fare: fVal,
+      tip: tipVal,
+      fee: feeVal,
+      totalPaid: fVal + tipVal,
+      net: Math.round(((fVal - feeVal) + tipVal) * 100) / 100
+    };
+  }
+
   function draw(){
-    var net=Math.round(fare*(1-COMM));
+    var s = calcNetSummary(fare, tip);
     $("payv").innerHTML =
-      '<div class="ph"><div style="flex:1"><b style="font-size:18px;display:block">'+t("Collect Payment")+'</b><small style="opacity:.82">'+t("Trip completed")+' &middot; Partner Net '+inr(net)+'</small></div></div>'+
-      '<div class="pc"><div class="pa num">'+inr(fare)+'</div><div style="font-size:12px;color:var(--muted);margin-top:4px">'+esc(t(r[0]))+' &rarr; '+esc(t(r[1]))+' &middot; '+Number(r[2]).toFixed(1)+' km</div></div>'+
+      '<div class="ph"><div style="flex:1"><b style="font-size:18px;display:block">'+t("Collect Payment")+'</b><small style="opacity:.82">'+t("Trip completed")+' &middot; Partner Net '+inr(s.net)+'</small></div></div>'+
+      '<div class="pc"><div class="pa num">'+inr(s.totalPaid)+'</div>'+(tip>0?'<div style="font-size:12px;color:#159957;font-weight:800;margin-top:2px">Fare '+inr(fare)+' + Customer Tip '+inr(tip)+' (100% yours)</div>':'')+'<div style="font-size:12px;color:var(--muted);margin-top:4px">'+esc(t(r[0]))+' &rarr; '+esc(t(r[1]))+' &middot; '+Number(r[2]).toFixed(1)+' km</div></div>'+
       '<div style="padding:14px 16px 0"><div class="sec-title" style="margin:0 0 8px">'+t("Payment method")+'</div>'+
       Object.keys(PM).map(function(k){
         return '<div class="po'+(k===sel?' on':'')+'" data-m="'+k+'"><i>'+PM[k][0]+'</i><div><b>'+t(PM[k][1])+'</b><small>'+t(PM[k][2])+'</small></div><u></u></div>';
       }).join("")+'</div>'+
       (sel==="upi"?'<div class="card" style="margin:6px 16px"><label class="lb" for="upid" style="display:block;font-size:12px;font-weight:800;margin-bottom:6px">Customer UPI ID</label><input class="inp" id="upid" placeholder="name@okaxis" value="'+esc(UV)+'"><div class="uc">'+["@okaxis","@oksbi","@ybl","@paytm"].map(function(s){return '<span data-s="'+s+'">'+s+'</span>'}).join("")+'</div><div class="err-msg" id="perr"></div></div>':'<div class="err-msg" id="perr" style="padding:0 16px"></div>')+
-      (pendingTestOrderId?'<div class="card" style="margin:6px 16px;background:var(--y-soft);border:1.5px solid var(--y)"><b style="font-size:12.5px;color:var(--p-deep);display:block;margin-bottom:6px">Test UPI Settlement ('+esc(pendingTestOrderId)+')</b><div class="btns"><button type="button" class="btn" id="tp-ok" style="min-height:40px;font-size:12px">Confirm UPI Paid</button><button type="button" class="btn soft" id="tp-pend" style="min-height:40px;font-size:12px">Pending</button><button type="button" class="btn red" id="tp-fail" style="min-height:40px;font-size:12px">Failed</button></div></div>':'')+
-      '<div style="padding:12px 16px 20px;margin-top:auto"><button type="button" class="btn" id="pgo">'+(sel==="cash"?"CONFIRM CASH":"REQUEST PAYMENT")+' &middot; '+inr(fare)+'</button></div>';
+      (pendingTestOrderId?'<div class="card" style="margin:6px 16px;background:var(--y-soft);border:1.5px solid var(--y)"><b style="font-size:12.5px;color:var(--p-deep);display:block;margin-bottom:6px">Test UPI Settlement ('+esc(pendingTestOrderId)+')</b><div class="btns"><button type="button" class="btn" id="tp-ok" style="min-height:48px;font-size:12px">Confirm UPI Paid</button><button type="button" class="btn soft" id="tp-pend" style="min-height:48px;font-size:12px">Pending</button><button type="button" class="btn red" id="tp-fail" style="min-height:48px;font-size:12px">Failed</button></div></div>':'')+
+      '<div style="padding:12px 16px 20px;margin-top:auto"><button type="button" class="btn" id="pgo">'+(sel==="cash"?"CONFIRM CASH":"REQUEST PAYMENT")+' &middot; '+inr(s.totalPaid)+'</button></div>';
 
     qa("#payv .po").forEach(function(el){el.onclick=function(){if(!busy){sel=el.dataset.m;pendingTestOrderId="";draw()}}});
     if($("upid")){
@@ -3021,19 +3581,21 @@ function payUI(){
       ph:S.ph,
       method:sel,
       amount:fare,
+      tipAmount:tip,
       outcome:outcome||"",
       orderId:orderId||""
     },function(res){
       busy=0;
       if(res && res.ok){
         pendingTestOrderId="";
-        donePay(res.transactionId||"");
+        if(Number.isFinite(Number(res.tipAmount))) tip = Number(res.tipAmount);
+        donePay(res.transactionId||"", res);
       } else if(res && res.paymentStatus==="Pending"){
-        $("pgo").disabled=false; $("pgo").textContent="CHECK STATUS \u00B7 "+inr(fare);
+        $("pgo").disabled=false; $("pgo").textContent="CHECK STATUS \u00B7 "+inr(fare+tip);
         $("perr").style.color="#B45309";
         $("perr").textContent = res.message || "Payment is pending confirmation.";
       } else {
-        $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare);
+        $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare+tip);
         $("perr").style.color="#DC2626";
         $("perr").textContent = (res&&res.error) || "Payment failed or cancelled. Retry or collect Cash.";
       }
@@ -3046,7 +3608,7 @@ function payUI(){
     if(sel==="cash") return settleRidePay("success","");
     if(!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(UV)){ $("perr").textContent="Enter valid UPI ID (e.g. name@okaxis)"; return; }
     busy=1; $("pgo").disabled=true; $("pgo").textContent="Creating Order...";
-    api("POST","/api/ride/"+S.rid+"/payment-order",{method:"UPI",amount:fare},function(ord){
+    api("POST","/api/ride/"+S.rid+"/payment-order",{method:"UPI",amount:fare,tipAmount:tip},function(ord){
       busy=0;
       if(ord && ord.ok && ord.mode==="test" && ord.orderId){
         pendingTestOrderId=ord.orderId;
@@ -3054,35 +3616,70 @@ function payUI(){
       } else if(ord && ord.ok){
         settleRidePay("", ord.orderId||"");
       } else {
-        $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare);
+        $("pgo").disabled=false; $("pgo").textContent="RETRY PAYMENT \u00B7 "+inr(fare+tip);
         $("perr").textContent = (ord&&ord.error) || "Unable to initiate online payment.";
       }
     });
   }
 
-  function donePay(txnId){
+  function onExternalPayUpdate(ev){
+    var d = ev && ev.detail;
+    if(!d || (settledRid && d.rideId && d.rideId !== settledRid)) return;
+    if(Number.isFinite(Number(d.tipAmount))) tip = Number(d.tipAmount);
+    if(Number.isFinite(Number(d.fare))) fare = Number(d.fare);
+    if(d.paymentMethod) sel = String(d.paymentMethod).toLowerCase()==="cash" ? "cash" : "upi";
+    if(d.paymentStatus === "Paid" && !paid){
+      donePay(d.transactionId || "", d);
+    }
+  }
+  window.addEventListener("fg:ride_payment_updated", onExternalPayUpdate);
+
+  function donePay(txnId, serverRes){
     if(paid) return; paid=1;
-    ES.trips.push({id:Date.now(),a:r[0],b:r[1],km:r[2],f:fare,m:sel,ts:Date.now(),d:dk()});
-    eSave();
-    S.earn+=fare; S.n++; S.trip=null;
-    H=ES.trips.slice().reverse();
+    window.removeEventListener("fg:ride_payment_updated", onExternalPayUpdate);
+    clearActiveTrip();
+    var sum = calcNetSummary(fare, tip);
+    var feeVal = Number.isFinite(Number(serverRes && serverRes.platformFee)) ? Number(serverRes.platformFee) : sum.fee;
+    var netVal = Number.isFinite(Number(serverRes && serverRes.driverEarnings)) ? Number(serverRes.driverEarnings) : sum.net;
+    var totalVal = Number.isFinite(Number(serverRes && serverRes.totalPaid)) ? Number(serverRes.totalPaid) : sum.totalPaid;
+    upsertEarnedTrip({
+      id: Date.now(),
+      rid: settledRid || S.rid || "",
+      a: r[0],
+      b: r[1],
+      km: r[2],
+      f: fare,
+      tip: tip,
+      fee: feeVal,
+      net: netVal,
+      totalPaid: totalVal,
+      m: sel,
+      ts: Date.now(),
+      d: dk()
+    });
+    S.trip=null; S.tip=0;
     stats(); hist();
-    var pct=Math.min(100,Math.round(S.earn/GOAL*100));
+    syncServerEarnings(true);
+    var curNet = S.netToday != null ? S.netToday : S.earn;
+    var pct=Math.min(100,Math.round(curNet/GOAL*100));
     $("payv").innerHTML =
       '<div style="text-align:center;padding:42px 20px 10px">'+
         '<div style="width:80px;height:80px;border-radius:50%;background:var(--g-soft);color:var(--g);display:flex;align-items:center;justify-content:center;margin:0 auto 12px">'+svgIcon("check",38)+'</div>'+
         '<h2 style="margin:0;color:var(--p)">Payment Settled</h2>'+
-        '<div class="pa num" style="margin:8px 0">'+inr(fare)+'</div>'+
+        '<div class="pa num" style="margin:8px 0">'+inr(netVal)+' Net</div>'+
+        '<div style="font-size:12.5px;color:var(--muted);margin-bottom:4px">Customer Paid '+inr(totalVal)+' &middot; Fee (10%): '+inr(feeVal)+(tip>0?' &middot; Tip: +'+inr(tip):'')+'</div>'+
         '<small style="color:var(--muted)">'+t(PM[sel][1])+(txnId?' &middot; Ref '+esc(txnId):'')+'</small>'+
       '</div>'+
       '<div class="card" style="margin:14px 16px">'+
-        '<div class="row"><b>'+svgIcon("target",15,"margin-right:6px;color:var(--p)")+'Daily Target</b><b class="num">'+inr(S.earn)+' / '+inr(GOAL)+' ('+pct+'%)</b></div>'+
+        '<div class="row"><b>'+svgIcon("target",15,"margin-right:6px;color:var(--p)")+'Daily Net Target</b><b class="num">'+inr(curNet)+' / '+inr(GOAL)+' ('+pct+'%)</b></div>'+
         '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
       '</div>'+
       '<div style="padding:12px 16px 22px;margin-top:auto"><button type="button" class="btn" id="pdn">'+t("Done")+' &amp; Back Online</button></div>';
     $("pdn").onclick = function(){
+      window.removeEventListener("fg:ride_payment_updated", onExternalPayUpdate);
       if($("payv")) $("payv").remove();
-      S.trip=null; S.offer=null; S.r=null; S.rid=null;
+      S.trip=null; S.offer=null; S.r=null; S.rid=null; S.custLoc=null; S.tip=0;
+      mapSyncRide(false);
       online(true);
     };
   }
@@ -3095,39 +3692,42 @@ function days7(){
   for(var i=6;i>=0;i--){
     var d=new Date(); d.setDate(d.getDate()-i);
     var k=dk(d);
-    out.push({k:k,l:DN[d.getDay()],v:sumTrips(function(x){return x.d===k}),isToday:i===0});
+    out.push({k:k,l:DN[d.getDay()],v:sumNet(function(x){return x.d===k}),isToday:i===0});
   }
   return out;
 }
 function renderEarn(){
   var el=$("t-earn"); if(!el) return;
+  recomputeDayMetrics();
   var ds=days7(), wk=ds.reduce(function(a,x){return a+x.v},0), keys=ds.map(function(x){return x.k});
   var inW=function(x){return keys.indexOf(x.d)>-1};
-  var cash=sumTrips(function(x){return inW(x)&&x.m==="cash"});
-  var upi=sumTrips(function(x){return inW(x)&&x.m==="upi"});
-  var card=sumTrips(function(x){return inW(x)&&x.m==="card"});
-  var netToday = Math.round(S.earn*(1-COMM)), feeToday = Math.round(S.earn*COMM);
-  var pct=Math.min(100,S.earn/GOAL*100), mx=Math.max.apply(null,ds.map(function(x){return x.v}).concat([1]));
+  var cash=sumNet(function(x){return inW(x)&&x.m==="cash"});
+  var upi=sumNet(function(x){return inW(x)&&x.m==="upi"});
+  var card=sumNet(function(x){return inW(x)&&x.m==="card"});
+  var tipsWk=sumTips(inW);
+  var grossToday=S.earn||0, tipToday=S.tipToday||0, feeToday=S.feeToday||Math.round(grossToday*COMM*100)/100, netToday=S.netToday!=null?S.netToday:(grossToday-feeToday+tipToday);
+  var pct=Math.min(100,netToday/GOAL*100), mx=Math.max.apply(null,ds.map(function(x){return x.v}).concat([1]));
   var bars=ds.map(function(x){
     return '<div class="'+(x.isToday?'today':'')+'" style="height:'+(x.v?Math.max(10,x.v/mx*100):6)+'%">'+(x.v?'<b>'+inr(x.v)+'</b>':'')+'<span>'+x.l+'</span></div>';
   }).join("");
 
   el.innerHTML =
     '<div class="ehero">'+
-      '<small>Today\'s Gross Earnings ('+S.n+' trips)</small>'+
-      '<div class="ebig num">'+inr(S.earn)+'</div>'+
-      '<div class="row" style="font-size:12.5px"><span>Net Take-Home (90%): <b style="color:var(--y)">'+inr(netToday)+'</b></span><span>Fee (10%): '+inr(feeToday)+'</span></div>'+
+      '<small>Today\'s Partner Net Earnings ('+S.n+' trips)</small>'+
+      '<div class="ebig num">'+inr(netToday)+'</div>'+
+      '<div class="row" style="font-size:12px;flex-wrap:wrap;gap:6px"><span>Gross Fare: <b>'+inr(grossToday)+'</b></span><span>Fee (10%): '+inr(feeToday)+'</span><span>Tips (100%): <b style="color:var(--y)">'+inr(tipToday)+'</b></span></div>'+
       '<div class="ebar"><i style="width:'+pct+'%"></i></div>'+
-      '<small>Daily Goal: '+inr(S.earn)+' / '+inr(GOAL)+'</small>'+
+      '<small>Daily Net Goal: '+inr(netToday)+' / '+inr(GOAL)+'</small>'+
     '</div>'+
-    '<div class="card"><div class="row"><small style="color:var(--muted);font-weight:800">THIS WEEK</small><b class="num" style="color:var(--p)">'+inr(wk)+'</b></div><div class="chart" id="ch">'+bars+'</div></div>'+
-    '<div class="card"><div class="sec-title" style="margin:0 0 6px"><span>Settlement Breakdown</span></div>'+
-      '<div class="li"><span><span class="mi" style="color:#159957">'+svgIcon("cash",17)+'</span>Cash Collected</span><b class="num">'+inr(cash)+'</b></div>'+
-      '<div class="li"><span><span class="mi" style="color:var(--p)">'+svgIcon("upi",17)+'</span>UPI Online</span><b class="num">'+inr(upi)+'</b></div>'+
-      '<div class="li"><span><span class="mi" style="color:var(--p)">'+svgIcon("card",17)+'</span>Card Online</span><b class="num">'+inr(card)+'</b></div>'+
+    '<div class="card"><div class="row"><small style="color:var(--muted);font-weight:800">THIS WEEK (NET + TIPS)</small><b class="num" style="color:var(--p)">'+inr(wk)+'</b></div><div class="chart" id="ch">'+bars+'</div></div>'+
+    '<div class="card"><div class="sec-title" style="margin:0 0 6px"><span>'+t("Settlement Breakdown")+'</span></div>'+
+      '<div class="li"><span><span class="mi" style="color:#159957">'+svgIcon("cash",17)+'</span>'+t("Cash Collected (Net)")+'</span><b class="num">'+inr(cash)+'</b></div>'+
+      '<div class="li"><span><span class="mi" style="color:var(--p)">'+svgIcon("upi",17)+'</span>'+t("UPI Online (Net)")+'</span><b class="num">'+inr(upi)+'</b></div>'+
+      '<div class="li"><span><span class="mi" style="color:var(--p)">'+svgIcon("card",17)+'</span>'+t("Card Online (Net)")+'</span><b class="num">'+inr(card)+'</b></div>'+
+      '<div class="li"><span><span class="mi" style="color:#D97706">'+svgIcon("star",17)+'</span>'+t("Customer Tips (Weekly 100%)")+'</span><b class="num">'+inr(tipsWk)+'</b></div>'+
       '<div class="li"><span>Next Bank / UPI Payout<small>Weekly Monday &middot; '+esc((S.me&&S.me.upi)||"Add UPI in KYC")+'</small></span><b class="num">'+inr(upi+card)+'</b></div>'+
     '</div>'+
-    '<div class="btns"><button type="button" class="btn soft" id="btn-rep-rev">'+svgIcon("chart",16,"margin-right:6px")+'Revenue Report</button><button type="button" class="btn soft" id="btn-rep-log">'+svgIcon("clock",16,"margin-right:6px")+'Login Report</button></div>';
+    '<div class="btns"><button type="button" class="btn soft" id="btn-rep-rev">'+svgIcon("chart",16,"margin-right:6px")+t("Revenue Report")+'</button><button type="button" class="btn soft" id="btn-rep-log">'+svgIcon("clock",16,"margin-right:6px")+t("Login Report")+'</button></div>';
 
   if($("btn-rep-rev")) $("btn-rep-rev").onclick = function(){ openSummary("rev"); };
   if($("btn-rep-log")) $("btn-rep-log").onclick = function(){ openSummary("log"); };
@@ -3136,12 +3736,12 @@ function renderEarn(){
 function hist(){
   var el=$("hist"); if(!el) return;
   if(!H.length){
-    el.innerHTML = '<div style="text-align:center;padding:24px 10px;color:var(--muted)"><b style="color:var(--ink)">No completed trips yet</b><p style="font-size:12px;margin:6px 0 0">Go Online to start accepting rides and building your earnings.</p></div>';
+    el.innerHTML = '<div style="text-align:center;padding:24px 10px;color:var(--muted)"><b style="color:var(--ink)">'+t("No completed trips yet")+'</b><p style="font-size:12px;margin:6px 0 0">Go Online to start accepting rides and building your earnings.</p></div>';
     return;
   }
   el.innerHTML = H.map(function(x){
-    var net=Math.round(x.f*(1-COMM));
-    return '<div class="li"><span>'+esc(t(x.a))+' &rarr; '+esc(t(x.b))+'<small>'+Number(x.km).toFixed(1)+' km &middot; '+String(x.m||"cash").toUpperCase()+' &middot; Net '+inr(net)+'</small></span><b class="num">'+inr(x.f)+'</b></div>';
+    var tip = tripTip(x), fee = tripFee(x), net = tripNet(x), paid = (+x.f||0) + tip;
+    return '<div class="li"><span>'+esc(t(x.a))+' &rarr; '+esc(t(x.b))+'<small>'+Number(x.km).toFixed(1)+' km &middot; '+String(x.m||"cash").toUpperCase()+' &middot; Paid '+inr(paid)+(tip?' (incl. '+inr(tip)+' tip)':'')+' &middot; Fee '+inr(fee)+'</small></span><b class="num">'+inr(net)+'</b></div>';
   }).join("");
 }
 
@@ -3221,7 +3821,7 @@ $("del-acc").onclick = function(){
 
 /* ---------- Slide-out Navigation Drawer & Modal ---------- */
 function openModal(title, body){
-  $("mo").innerHTML = '<div><h3 style="margin:0 0 12px;color:var(--p)">'+esc(title)+'</h3>'+body+'<button type="button" class="btn soft" id="moc" style="margin-top:14px">Close</button></div>';
+  $("mo").innerHTML = '<div><h3 style="margin:0 0 12px;color:var(--p)">'+esc(t(title))+'</h3>'+body+'<button type="button" class="btn soft" id="moc" style="margin-top:14px;min-height:48px">'+t("Close")+'</button></div>';
   $("mo").classList.add("show");
   $("moc").onclick = function(){ $("mo").classList.remove("show"); };
 }
@@ -3242,15 +3842,15 @@ function renderDrawer(){
   ];
   $("dwp").innerHTML =
     '<div class="dwh">'+
-      '<div class="row" style="margin-bottom:10px"><b>FG <span style="color:var(--y)">DRIVO</span></b><button type="button" class="ic-btn" id="dw-x" style="width:34px;height:34px;font-size:15px">&#10005;</button></div>'+
+      '<div class="row" style="margin-bottom:10px"><b>FG <span style="color:var(--y)">DRIVO</span></b><button type="button" class="ic-btn" id="dw-x" aria-label="Close drawer" style="width:48px;height:48px;font-size:16px">&#10005;</button></div>'+
       '<b style="font-size:17px;display:block">'+esc(m.n)+'</b>'+
-      '<small style="opacity:.82">+91 '+esc(S.ph||"")+' &middot; '+esc(m.vt)+' ('+esc(m.vn)+')</small>'+
+      '<small style="opacity:.82">+91 '+esc(S.ph||"")+' &middot; '+esc(t(m.vt))+' ('+esc(m.vn)+')</small>'+
     '</div>'+
     '<div class="dwm">'+
       items.map(function(x){
         return '<div class="dmi" data-m="'+x[0]+'"><i>'+x[1]+'</i><span>'+t(x[2])+'</span>'+(x[0]==="noti"?'<em class="bd" style="font-style:normal">3</em>':"")+'</div>';
       }).join("")+
-      '<div class="dmi dlo" data-m="out"><i>'+svgIcon("logout",18)+'</i><span>Logout</span></div>'+
+      '<div class="dmi dlo" data-m="out"><i>'+svgIcon("logout",18)+'</i><span>'+t("Logout")+'</span></div>'+
     '</div>';
   $("dw-x").onclick = closeDrawer;
 }
@@ -3289,25 +3889,27 @@ $("dwp").onclick = function(e){
 function openSummary(kind){
   var isRev = kind==="rev";
   var gross = ES.trips.reduce(function(a,x){return a+(+x.f||0)},0);
-  var fee = Math.round(gross*COMM), net = gross - fee;
+  var tips = ES.trips.reduce(function(a,x){return a+tripTip(x)},0);
+  var fee = ES.trips.reduce(function(a,x){return a+tripFee(x)},0);
+  var net = ES.trips.reduce(function(a,x){return a+tripNet(x)},0);
   var totKm = ES.trips.reduce(function(a,x){return a+(+x.km||0)},0);
   var hrs = S.on && S.shiftStart ? ((Date.now()-S.shiftStart)/3600000).toFixed(2) : "0.00";
 
   $("sumv").innerHTML =
     '<div class="sh">'+
-      '<button type="button" class="ic-btn" id="sback">&larr;</button>'+
-      '<div style="flex:1"><b style="font-size:17px">'+(isRev?"Revenue Summary":"Login & Duty Summary")+'</b><small style="opacity:.82;display:block">FG DRIVO Partner Analytics</small></div>'+
+      '<button type="button" class="ic-btn" id="sback" aria-label="Back">&larr;</button>'+
+      '<div style="flex:1"><b style="font-size:17px">'+(isRev?t("Revenue Summary"):t("Login & Duty Summary"))+'</b><small style="opacity:.82;display:block">FG DRIVO Partner Analytics</small></div>'+
     '</div>'+
     '<div class="sbody">'+
       '<div class="ban">'+
-        '<small>'+(isRev?"NET PARTNER EARNINGS":"CURRENT DUTY SHIFT")+'</small>'+
+        '<small>'+(isRev?t("NET PARTNER EARNINGS"):t("CURRENT DUTY SHIFT"))+'</small>'+
         '<b class="num">'+(isRev?inr(net):hrs+" hrs")+'</b>'+
-        '<small>'+ES.trips.length+' Completed Trips &middot; '+totKm.toFixed(1)+' km</small>'+
+        '<small>'+ES.trips.length+' Completed Trips &middot; '+totKm.toFixed(1)+' km'+(tips?' &middot; Incl. '+inr(tips)+' Tips':'')+'</small>'+
       '</div>'+
       '<div class="tri">'+
         '<div><small>Gross Fare</small><b class="num">'+inr(gross)+'</b></div>'+
-        '<div><small>Platform 10%</small><b class="num">'+inr(fee)+'</b></div>'+
-        '<div><small>Partner 90%</small><b class="num">'+inr(net)+'</b></div>'+
+        '<div><small>Fee (10%)</small><b class="num">'+inr(fee)+'</b></div>'+
+        '<div><small>Tips (100%)</small><b class="num">'+inr(tips)+'</b></div>'+
       '</div>'+
       '<div class="card">'+
         '<div class="li"><span>Driver Partner</span><b>'+esc((S.me&&S.me.n)||"Partner")+'</b></div>'+
@@ -3338,7 +3940,58 @@ document.addEventListener("focusin", function(e){
   }
 });
 
-window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp, getBackendBase:getBackendBase };
+window.FG_DRIVER = { S:S, D:D, openDetailsHub:openDetailsHub, afterOtp:afterOtp, getBackendBase:getBackendBase, restoreActiveTrip:restoreActiveTrip };
+
+/* Android Native Back Button + App State Resume / Network Reconnect Lifecycle */
+(function initDriverLifecycle(){
+  var lastBackAt = 0;
+  function handleDriverBack(){
+    var now = Date.now();
+    if(now - lastBackAt < 280) return;
+    lastBackAt = now;
+    if($("dw") && $("dw").classList.contains("open")) return closeDrawer();
+    if($("chatv") && $("chatv").style.display !== "none"){ if($("cback")) $("cback").click(); else $("chatv").remove(); return; }
+    if($("navv")){ nclose(); return; }
+    if($("sumv") && $("sumv").classList.contains("show")){ $("sumv").classList.remove("show"); return; }
+    if($("otpv")){ if($("oback")) $("oback").click(); return; }
+    if($("payv")){ toast(t("Complete payment settlement first.")); return; }
+    if(S.trip){ toast(t("Active trip in progress. Complete or cancel ride to go offline.")); return; }
+    if(S.offer){ toast(t("Respond to incoming ride offer first.")); return; }
+    var activeTab = document.querySelector(".tab.on");
+    if(activeTab && activeTab.dataset.t && activeTab.dataset.t !== "home"){
+      var homeTab = document.querySelector('.tab[data-t="home"]');
+      if(homeTab) homeTab.click();
+      return;
+    }
+    try{
+      var capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if(capApp && capApp.exitApp) capApp.exitApp();
+    }catch(e){}
+  }
+
+  function syncDriverOnResume(){
+    if(!S.ph || !getDriverToken()) return;
+    var sk = getDriverSocket();
+    if(sk && !sk.connected){ try{ sk.connect(); }catch(e){} }
+    if(sk && sk.connected && S.rid) sk.emit("ride:subscribe", S.rid);
+    restoreActiveTrip(true);
+    syncServerEarnings(true);
+    startAutoGps(false);
+  }
+
+  try{
+    var capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if(capApp && capApp.addListener){
+      capApp.addListener("backButton", handleDriverBack);
+      capApp.addListener("appStateChange", function(st){
+        if(st && st.isActive) syncDriverOnResume();
+      });
+    }
+  }catch(e){}
+  window.addEventListener("online", function(){ setDriverOfflineBanner(false); syncDriverOnResume(); });
+  window.addEventListener("offline", function(){ if(S.trip && S.rid) setDriverOfflineBanner(true, "Offline — Last synced trip "+S.rid+". Reconnect to sync."); });
+  document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") syncDriverOnResume(); });
+})();
 
 if(!isLocalDevHost()){
   if($("btn-auth-server")) $("btn-auth-server").classList.add("hide");

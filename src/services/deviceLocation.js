@@ -95,7 +95,7 @@ export const DeviceLocation = {
   /**
    * Watch location changes continuously (useful during active ride or pickup tuning)
    */
-  async watchPosition(callback) {
+  async watchPosition(callback, onError = null) {
     try {
       if (Capacitor.isNativePlatform()) {
         const watchId = await Geolocation.watchPosition(
@@ -103,6 +103,7 @@ export const DeviceLocation = {
           (position, err) => {
             if (err) {
               console.warn('[DeviceLocation] Watch error:', err);
+              if (typeof onError === 'function') onError(err);
               return;
             }
             if (position) {
@@ -138,13 +139,17 @@ export const DeviceLocation = {
             lastKnownPosition = res;
             callback(res);
           },
-          (err) => console.warn('[DeviceLocation] Web watch error:', err),
+          (err) => {
+            console.warn('[DeviceLocation] Web watch error:', err);
+            if (typeof onError === 'function') onError(err);
+          },
           { enableHighAccuracy: true }
         );
         return () => navigator.geolocation.clearWatch(id);
       }
     } catch (err) {
       console.warn('[DeviceLocation] Watch failed to initialize:', err.message);
+      if (typeof onError === 'function') onError(err);
       return () => {};
     }
   },

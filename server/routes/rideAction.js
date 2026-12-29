@@ -2,7 +2,7 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import { db } from '../db.js';
-import { RIDE_STATUSES } from '../config/constants.js';
+import { RIDE_STATUSES, findActiveRideForDriver, computeDriverEarningsSummary } from '../config/constants.js';
 import { emitRideEvent, emitDriverTelemetry, emitAdminEvent, getIO } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { PushService } from '../services/pushService.js';
@@ -42,6 +42,16 @@ router.post('/:rideId/accept', requireDriver, sensitiveActionLimiter, async (req
   }
 
   RideSimulationService.stopSimulation();
+  // Enforce one active ride per driver atomically before inspecting/updating ride state
+  const busyRide = findActiveRideForDriver(db.getAllActiveRides(), cleanPhone, rideId);
+  if (busyRide) {
+    return res.status(409).json({
+      ok: 0,
+      success: false,
+      error: `You already have an active ride (${busyRide.id}) in progress. Complete or cancel it first.`,
+      activeRideId: busyRide.id,
+    });
+  }
   const activeRide = db.getActiveRide(rideId);
   if (!activeRide) {
     return res.status(404).json({ ok: 0, success: false, error: 'Ride not found.' });
@@ -131,6 +141,86 @@ router.post('/:rideId/decline', requireDriver, (req, res) => {
   res.json({ ok: 1, success: true, status: 'declined', rideId });
 });
 
+// Driver-initiated cancellation of an accepted/active ride with clear passenger & audit updates
+router.post('/:rideId/cancel', requireDriver, sensitiveActionLimiter, async (req, res) => {
+  const { rideId } = req.params;
+  const { reason = 'Driver had to cancel this trip' } = req.body || {};
+  const cleanPhone = normalizePhone10(req.auth.phone || req.auth.sub);
+  const driverId = `DRV-${cleanPhone.slice(-4)}`;
+  const activeRide = db.getActiveRide(rideId);
+  if (!activeRide || !isRideParticipant(activeRide, req.auth)) {
+    return res.status(403).json({ ok: 0, success: false, error: 'Forbidden: ride is not assigned to this partner.' });
+  }
+  if (activeRide.status === RIDE_STATUSES.COMPLETED || activeRide.status === RIDE_STATUSES.CANCELLED) {
+    return res.status(409).json({ ok: 0, success: false, error: `Cannot cancel ride in state '${activeRide.status}'.` });
+  }
+
+  const cleanReason = String(reason || 'Driver had to cancel this trip').trim().slice(0, 140);
+  const driverName = activeRide.driver?.name || 'Driver Partner';
+  activeRide.status = RIDE_STATUSES.CANCELLED;
+  activeRide.cancelledBy = 'driver';
+  activeRide.cancelReason = cleanReason;
+  activeRide.cancelledAt = new Date().toISOString();
+  activeRide.cancellationFee = 0;
+  if (!Array.isArray(activeRide.declinedBy)) activeRide.declinedBy = [];
+  if (cleanPhone && !activeRide.declinedBy.includes(cleanPhone)) activeRide.declinedBy.push(cleanPhone);
+  if (!activeRide.declinedBy.includes(driverId)) activeRide.declinedBy.push(driverId);
+
+  await db.addAuditLog({
+    actorRole: 'driver',
+    actorId: cleanPhone || driverId,
+    action: 'DRIVER_CANCELLED_RIDE',
+    target: activeRide.id,
+    correlationId: req.correlationId || '',
+    metadata: { reason: cleanReason, previousStatus: activeRide.status },
+  });
+
+  const payload = {
+    rideId: activeRide.id,
+    id: activeRide.id,
+    status: RIDE_STATUSES.CANCELLED,
+    cancelledBy: 'driver',
+    driverName,
+    reason: cleanReason,
+    cancellationFee: 0,
+    message: `${driverName} cancelled this ride (${cleanReason}). Please book another ride.`,
+  };
+
+  emitRideEvent(activeRide.id, 'ride:driver_cancelled', payload);
+  emitRideEvent(activeRide.id, 'ride:cancelled', payload);
+  emitRideEvent(activeRide.id, 'ride:status_changed', {
+    rideId: activeRide.id,
+    status: RIDE_STATUSES.CANCELLED,
+    cancelledBy: 'driver',
+    reason: cleanReason,
+    message: payload.message,
+  });
+  emitAdminEvent('admin:fleet_updated', { type: 'ride_cancelled_by_driver', rideId: activeRide.id, reason: cleanReason });
+  PushService.send({
+    role: 'passenger',
+    phone: activeRide.riderPhone || '',
+    category: 'ride',
+    title: 'Driver cancelled your ride',
+    body: `${driverName} had to cancel (${cleanReason}). Tap to find another cab.`,
+    data: { rideId: activeRide.id, status: RIDE_STATUSES.CANCELLED, cancelledBy: 'driver' },
+  }).catch(() => {});
+
+  db.update('rides', (list) => [
+    { ...activeRide },
+    ...(Array.isArray(list) ? list.filter((x) => x && x.id !== activeRide.id) : []),
+  ]);
+  db.removeActiveRide(activeRide.id);
+  return res.json({
+    ok: 1,
+    success: true,
+    status: 'cancelled',
+    cancelledBy: 'driver',
+    rideId: activeRide.id,
+    reason: cleanReason,
+    message: 'Ride cancelled and rider notified.',
+  });
+});
+
 // Arrived at pickup (Assigned driver only)
 router.post('/:rideId/arrived', requireDriver, (req, res) => {
   const { rideId } = req.params;
@@ -201,8 +291,19 @@ router.post('/:rideId/complete', requireDriver, (req, res) => {
   if (!activeRide || !isRideParticipant(activeRide, req.auth)) {
     return res.status(403).json({ ok: 0, success: false, error: 'Forbidden: ride is not assigned to this partner.' });
   }
+  const summary = computeDriverEarningsSummary(activeRide.fare, activeRide.tipAmount || 0);
   activeRide.status = RIDE_STATUSES.COMPLETED;
   activeRide.completedAt = new Date().toISOString();
+  activeRide.platformFee = summary.platformFee;
+  activeRide.driverNetEarnings = summary.netEarnings;
+  activeRide.commissionRate = summary.commissionRate;
+  activeRide.fareBreakdown = {
+    ...(activeRide.fareBreakdown || {}),
+    platformFee: summary.platformFee,
+    driverNetEarnings: summary.netEarnings,
+    tipAmount: summary.tipAmount,
+    grossCollected: summary.grossCollected,
+  };
   db.saveActiveRide(activeRide);
   emitRideEvent(activeRide.id, 'ride:status_changed', {
     rideId: activeRide.id,
@@ -220,7 +321,7 @@ router.post('/:rideId/complete', requireDriver, (req, res) => {
     body: `Total fare ₹${activeRide.fare}. Thank you for riding with FG DRIVO!`,
     data: { rideId: activeRide.id, status: activeRide.status },
   }).catch(() => {});
-  res.json({ ok: 1, success: true, status: 'completed', rideId });
+  res.json({ ok: 1, success: true, status: 'completed', rideId, earnings: summary });
 });
 
 // Create ride payment order (Razorpay in prod when configured, or explicit Test Gateway in dev/test)
@@ -429,14 +530,22 @@ router.post('/:rideId/pay', sensitiveActionLimiter, async (req, res) => {
     }
   }
 
+  const summary = computeDriverEarningsSummary(settledBase, cleanTip);
   activeRide.status = RIDE_STATUSES.COMPLETED;
   activeRide.paymentStatus = 'Paid';
   activeRide.paymentMethod = String(method || 'cash').slice(0, 32);
   activeRide.fare = settledBase;
   activeRide.tipAmount = cleanTip;
   activeRide.transactionId = transactionId;
+  activeRide.platformFee = summary.platformFee;
+  activeRide.driverNetEarnings = summary.netEarnings;
+  activeRide.commissionRate = summary.commissionRate;
   if (activeRide.fareBreakdown) {
     activeRide.fareBreakdown.total = settledBase;
+    activeRide.fareBreakdown.tipAmount = cleanTip;
+    activeRide.fareBreakdown.driverPlatformFee = summary.platformFee;
+    activeRide.fareBreakdown.driverNetEarnings = summary.netEarnings;
+    activeRide.fareBreakdown.grossCollected = summary.grossCollected;
   }
   db.saveActiveRide(activeRide);
 
@@ -445,7 +554,13 @@ router.post('/:rideId/pay', sensitiveActionLimiter, async (req, res) => {
     paymentStatus: 'Paid',
     paymentMethod: activeRide.paymentMethod,
     transactionId,
+    fare: activeRide.fare,
+    amount: activeRide.fare,
     tipAmount: cleanTip,
+    totalPaid: summary.grossCollected,
+    platformFee: summary.platformFee,
+    driverEarnings: summary.netEarnings,
+    earnings: summary,
   });
   emitRideEvent(activeRide.id, 'ride:status_changed', {
     rideId: activeRide.id,
@@ -460,11 +575,15 @@ router.post('/:rideId/pay', sensitiveActionLimiter, async (req, res) => {
     success: true,
     paymentStatus: 'Paid',
     method: activeRide.paymentMethod,
+    fare: activeRide.fare,
     amount: activeRide.fare,
     tipAmount: cleanTip,
-    totalPaid: activeRide.fare + cleanTip,
+    totalPaid: summary.grossCollected,
+    platformFee: summary.platformFee,
+    driverEarnings: summary.netEarnings,
     transactionId,
     rideId,
+    earnings: summary,
   });
 });
 

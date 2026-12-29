@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db.js';
-import { CITY_INFO, RIDE_STATUSES, SUPPORT_INFO } from '../config/constants.js';
+import { CITY_INFO, RIDE_STATUSES, SUPPORT_INFO, DRIVER_COMMISSION_RATE, findActiveRideForDriver, computeDriverEarningsSummary } from '../config/constants.js';
 import { emitRideEvent, emitDriverTelemetry, emitAdminEvent } from '../services/socketService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { SMSService } from '../services/smsService.js';
@@ -203,6 +203,130 @@ router.post('/availability', requireDriver, (req, res) => {
   });
 });
 
+// Reconciled driver earnings summary computed from paid rides + ledger (must be before /:phone wildcard!)
+function buildDriverEarningsReport(cleanPhone) {
+  const driverId = cleanPhone ? `DRV-${cleanPhone.slice(-4)}` : '';
+  const legacyRides = Array.isArray(db.get('rides')) ? db.get('rides') : [];
+  const historyRides = Array.isArray(db.get('rideHistory')) ? db.get('rideHistory') : [];
+  const settledActive = db.getAllActiveRides().filter(
+    (r) => r && (r.status === RIDE_STATUSES.COMPLETED || r.paymentStatus === 'Paid')
+  );
+  const byId = new Map();
+  [...legacyRides, ...historyRides, ...settledActive].forEach((r) => {
+    if (!r || !r.id) return;
+    if (String(r.status || '').toLowerCase() === RIDE_STATUSES.CANCELLED) return;
+    const assignedPhone = normalizePhone10(r.driver?.phone || r.driverPhone);
+    let matches = !cleanPhone;
+    if (!matches && assignedPhone) {
+      matches = assignedPhone === cleanPhone;
+    } else if (!matches && driverId) {
+      matches = r.driver?.id === driverId;
+    }
+    if (matches) byId.set(r.id, r);
+  });
+
+  const driverRides = Array.from(byId.values());
+  let totalFare = 0;
+  let totalTips = 0;
+  let totalFee = 0;
+  let totalNet = 0;
+  let cashCollected = 0;
+  let upiCollected = 0;
+  let walletCollected = 0;
+  const recentTrips = [];
+
+  driverRides.forEach((r) => {
+    const summary = computeDriverEarningsSummary(r.fare, r.tipAmount || 0, DRIVER_COMMISSION_RATE);
+    totalFare += summary.fare;
+    totalTips += summary.tipAmount;
+    totalFee = Number((totalFee + summary.platformFee).toFixed(2));
+    totalNet = Number((totalNet + summary.netEarnings).toFixed(2));
+    const meth = String(r.paymentMethod || 'cash').toLowerCase();
+    if (meth.includes('wallet')) walletCollected += summary.grossCollected;
+    else if (meth.includes('cash')) cashCollected += summary.grossCollected;
+    else upiCollected += summary.grossCollected;
+
+    recentTrips.push({
+      id: r.id,
+      pickup: r.pickup || 'Pickup',
+      drop: r.destination || 'Drop',
+      distanceKm: Number(r.distanceKm) || 0,
+      fare: summary.fare,
+      tipAmount: summary.tipAmount,
+      grossCollected: summary.grossCollected,
+      platformFee: summary.platformFee,
+      net: summary.netEarnings,
+      paymentMethod: r.paymentMethod || 'Cash',
+      time: r.date || r.completedAt || r.createdAt || '',
+    });
+  });
+
+  if (driverRides.length === 0) {
+    const emptyFee = Number((earningsLedger.todayGross * DRIVER_COMMISSION_RATE).toFixed(2));
+    const emptyNet = Number((earningsLedger.todayGross - emptyFee).toFixed(2));
+    return {
+      success: true,
+      commissionRate: DRIVER_COMMISSION_RATE,
+      ...earningsLedger,
+      todayFare: earningsLedger.todayGross,
+      todayTips: 0,
+      platformFee: emptyFee,
+      cashCollected: 0,
+      upiCollected: 0,
+      walletCollected: 0,
+      recentTrips: [],
+      summary: {
+        commissionRate: DRIVER_COMMISSION_RATE,
+        grossFare: earningsLedger.todayGross,
+        tips: 0,
+        platformFee: emptyFee,
+        netEarnings: emptyNet,
+        customerTotalPaid: earningsLedger.todayGross,
+        tripsCount: 0,
+      },
+      reconciledFromRides: false,
+    };
+  }
+
+  const grossCollected = Number((totalFare + totalTips).toFixed(2));
+  return {
+    success: true,
+    commissionRate: DRIVER_COMMISSION_RATE,
+    todayGross: grossCollected,
+    todayFare: totalFare,
+    todayTips: totalTips,
+    platformFee: totalFee,
+    todayNet: totalNet,
+    todayTrips: driverRides.length,
+    weeklyNet: totalNet,
+    pendingPayout: Number((upiCollected + walletCollected).toFixed(2)),
+    cashCollected,
+    upiCollected,
+    walletCollected,
+    recentTrips: recentTrips.slice(0, 30),
+    summary: {
+      commissionRate: DRIVER_COMMISSION_RATE,
+      grossFare: totalFare,
+      tips: totalTips,
+      platformFee: totalFee,
+      netEarnings: totalNet,
+      customerTotalPaid: grossCollected,
+      tripsCount: driverRides.length,
+    },
+    reconciledFromRides: true,
+  };
+}
+
+router.get('/earnings', requireDriver, (req, res) => {
+  const cleanPhone = normalizePhone10(req.auth?.phone || req.auth?.sub);
+  res.json(buildDriverEarningsReport(cleanPhone));
+});
+
+router.get('/:phone/earnings', requireDriver, requireSelfPhone('phone'), (req, res) => {
+  const cleanPhone = normalizePhone10(req.params.phone);
+  res.json(buildDriverEarningsReport(cleanPhone));
+});
+
 // 5. Driver Registration Directory API (Authenticated Self-Only + Masked PII + Validated Uploads)
 router.get('/:phone', requireDriver, requireSelfPhone('phone'), async (req, res) => {
   const driver = await db.getDriverRegistration(req.params.phone);
@@ -232,7 +356,25 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
   const isKycBlocked = existing && (existing.status === 'rejected' || existing.status === 'suspended');
 
   if (lat && lng) {
-    driverOnlineState.coords = { lat, lng };
+    driverOnlineState.coords = { lat: Number(lat), lng: Number(lng) };
+    // Push live telemetry immediately to any in-flight ride assigned to this driver
+    const activeRide = findActiveRideForDriver(db.getAllActiveRides(), cleanPh);
+    if (activeRide) {
+      const heading = Number.isFinite(Number(req.body?.heading)) ? Number(req.body.heading) : (activeRide.telematics?.heading || 90);
+      activeRide.telematics = {
+        ...activeRide.telematics,
+        driverCoords: {
+          lat: Number(lat),
+          lng: Number(lng),
+          heading,
+          updatedAt: new Date().toISOString(),
+        },
+        heading,
+        lastUpdated: new Date().toISOString(),
+      };
+      db.saveActiveRide(activeRide);
+      emitDriverTelemetry(activeRide.id, activeRide.telematics);
+    }
   }
   if (online !== undefined) {
     const requestedOnline = Boolean(online);
@@ -296,8 +438,85 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
   });
 });
 
+router.get('/:phone/active-ride', requireDriver, requireSelfPhone('phone'), async (req, res) => {
+  const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
+  const driverId = cleanPhone ? `DRV-${cleanPhone.slice(-4)}` : '';
+  const allRides = db.getAllActiveRides()
+    .slice()
+    .sort((a, b) => new Date(b?.updatedAt || b?.createdAt || 0).getTime() - new Date(a?.updatedAt || a?.createdAt || 0).getTime());
+
+  const activeStatuses = new Set([
+    RIDE_STATUSES.DRIVER_ASSIGNED,
+    'accepted',
+    RIDE_STATUSES.DRIVER_ARRIVED,
+    RIDE_STATUSES.TRIP_STARTED,
+    RIDE_STATUSES.TRIP_IN_PROGRESS,
+    'in_progress',
+  ]);
+
+  const match = allRides.find((r) => {
+    if (!r) return false;
+    const isThisDriver =
+      (cleanPhone && r.driver?.phone && String(r.driver.phone).replace(/\D/g, '').slice(-10) === cleanPhone) ||
+      (driverId && r.driver?.id === driverId);
+    if (!isThisDriver) return false;
+    if (activeStatuses.has(r.status)) return true;
+    if (r.status === RIDE_STATUSES.COMPLETED && r.paymentStatus !== 'Paid') return true;
+    return false;
+  });
+
+  if (!match) {
+    const reqRideId = String(req.query.rideId || '').trim();
+    if (reqRideId) {
+      const legacyRides = Array.isArray(db.get('rides')) ? db.get('rides') : [];
+      const historyRides = Array.isArray(db.get('rideHistory')) ? db.get('rideHistory') : [];
+      const archived = [...allRides, ...historyRides, ...legacyRides].find((r) => {
+        if (!r || r.id !== reqRideId) return false;
+        const assignedPhone = normalizePhone10(r.driver?.phone || r.driverPhone);
+        return (cleanPhone && assignedPhone === cleanPhone) || (driverId && r.driver?.id === driverId);
+      });
+      if (archived) {
+        return res.json({
+          success: true,
+          ride: null,
+          lastRide: archived,
+          terminalStatus: String(archived.status || '').toLowerCase() || 'completed',
+        });
+      }
+    }
+    return res.json({ success: true, ride: null });
+  }
+
+  return res.json({
+    success: true,
+    ride: {
+      id: match.id,
+      status: match.status,
+      pickup: match.pickup || 'Pickup',
+      drop: match.destination || 'Destination',
+      km: parseFloat(match.distanceKm || match.distance) || 5,
+      fare: match.fare || 180,
+      tipAmount: Number(match.tipAmount) || 0,
+      rn: match.riderName || 'Customer',
+      cp: match.riderPhone || '',
+      plat: match.pickupCoords?.lat || 10.3673,
+      plng: match.pickupCoords?.lng || 77.9803,
+      dlat: match.destinationCoords?.lat || 10.3812,
+      dlng: match.destinationCoords?.lng || 77.948,
+      customerCoords: match.telematics?.customerCoords || null,
+      paymentStatus: match.paymentStatus || 'Pending',
+      arrivedAt: match.arrivedAt || null,
+      startedAt: match.startedAt || null,
+    },
+  });
+});
+
 router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req, res) => {
   const cleanPhone = (req.params.phone || '').replace(/\D/g, '').slice(-10);
+  const busyRide = findActiveRideForDriver(db.getAllActiveRides(), cleanPhone);
+  if (busyRide) {
+    return res.json({ success: true, ride: null, busyRideId: busyRide.id });
+  }
   const driverId = req.query.driverId || (cleanPhone ? `DRV-${cleanPhone.slice(-4)}` : '');
   const existing = cleanPhone ? await db.getDriverRegistration(cleanPhone) : null;
   const dbDrivers = db.get('drivers') || [];
@@ -397,7 +616,7 @@ router.post('/:phone/sos', requireDriver, requireSelfPhone('phone'), sensitiveAc
     title: `DRIVER SOS · ${driverName}`,
     body: `Phone: +91 ${cleanPhone || req.params.phone} (${lat || 10.3673}, ${lng || 77.9803})`,
     data: { alertId: savedAlert.id, phone: cleanPhone },
-  }).catch(() => {});
+  }).catch(() => { });
   res.json({ success: true, alertId: savedAlert.id, alert: savedAlert, message: 'Emergency alert dispatched to 112 nationwide network' });
 });
 
@@ -442,9 +661,23 @@ router.post('/offers/respond', requireDriver, (req, res) => {
   const driverId = `DRV-${cleanPhone.slice(-4) || '8821'}`;
 
   if (action === 'accept') {
+    const busyRide = findActiveRideForDriver(db.getAllActiveRides(), cleanPhone, targetId);
+    if (busyRide) {
+      return res.status(409).json({
+        success: false,
+        error: `Driver already assigned to active ride ${busyRide.id}.`,
+        activeRideId: busyRide.id,
+      });
+    }
     RideSimulationService.stopSimulation();
     const activeRide = db.getActiveRide(targetId);
     if (activeRide) {
+      if (activeRide.driver && activeRide.status !== RIDE_STATUSES.FINDING_DRIVER && activeRide.status !== 'offered') {
+        const sameDrv = normalizePhone10(activeRide.driver.phone) === cleanPhone;
+        if (!sameDrv) {
+          return res.status(409).json({ success: false, error: 'Ride already accepted by another partner.' });
+        }
+      }
       activeRide.status = RIDE_STATUSES.DRIVER_ASSIGNED;
       activeRide.driver = {
         id: driverId,
@@ -464,7 +697,7 @@ router.post('/offers/respond', requireDriver, (req, res) => {
         ...activeRide.telematics,
         etaMinutes: 3,
         distanceToPickupKm: 1.2,
-        driverCoords: driverOnlineState.coords || { x: 48, y: 62 },
+        driverCoords: driverOnlineState.coords || { lat: 10.3673, lng: 77.9803 },
         heading: 135,
         lastUpdated: new Date().toISOString(),
       };
@@ -487,7 +720,8 @@ router.post('/offers/respond', requireDriver, (req, res) => {
     const rideToDecline = db.getActiveRide(targetId);
     if (rideToDecline) {
       if (!rideToDecline.declinedBy) rideToDecline.declinedBy = [];
-      rideToDecline.declinedBy.push('default_driver');
+      if (cleanPhone && !rideToDecline.declinedBy.includes(cleanPhone)) rideToDecline.declinedBy.push(cleanPhone);
+      if (driverId && !rideToDecline.declinedBy.includes(driverId)) rideToDecline.declinedBy.push(driverId);
       db.saveActiveRide(rideToDecline);
     }
     return res.json({
@@ -550,40 +784,47 @@ router.post('/trips/start', requireDriver, (req, res) => {
   });
 });
 
-// 9. Complete Trip
+// 9. Complete Trip (uses authoritative ride fare + tip and 10% platform commission)
 router.post('/trips/complete', requireDriver, (req, res) => {
   const { tripId, distanceKm = 8.4, durationMin = 22, toll = 0 } = req.body;
+  const activeRide = tripId ? db.getActiveRide(tripId) : null;
+  const baseFare = activeRide?.fare ? Number(activeRide.fare) : Math.round(80 + distanceKm * 14 + durationMin * 1.5 + Number(toll));
+  const tipAmount = Number(activeRide?.tipAmount || 0);
+  const summary = computeDriverEarningsSummary(baseFare, tipAmount, DRIVER_COMMISSION_RATE);
 
-  const grossFare = Math.round(80 + distanceKm * 14 + durationMin * 1.5 + Number(toll));
-  const commissionRate = 0.12; // 12%
-  const platformFee = Number((grossFare * commissionRate).toFixed(2));
-  const netEarnings = Number((grossFare - platformFee).toFixed(2));
-
-  earningsLedger.todayGross += grossFare;
-  earningsLedger.todayNet += netEarnings;
+  earningsLedger.todayGross += summary.grossCollected;
+  earningsLedger.todayNet = Number((earningsLedger.todayNet + summary.netEarnings).toFixed(2));
   earningsLedger.todayTrips += 1;
-  earningsLedger.pendingPayout += netEarnings;
+  earningsLedger.pendingPayout = Number((earningsLedger.pendingPayout + summary.netEarnings).toFixed(2));
   earningsLedger.recentTrips.unshift({
     id: tripId || `TRIP-${Math.floor(10000 + Math.random() * 90000)}`,
-    pickup: 'Rider Pickup',
-    drop: 'Rider Destination',
-    fare: grossFare,
-    net: netEarnings,
+    pickup: activeRide?.pickup || 'Rider Pickup',
+    drop: activeRide?.destination || 'Rider Destination',
+    fare: summary.fare,
+    tipAmount: summary.tipAmount,
+    grossCollected: summary.grossCollected,
+    platformFee: summary.platformFee,
+    net: summary.netEarnings,
     time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   });
 
-  const activeRide = db.getActiveRide(tripId);
   if (activeRide) {
     activeRide.status = RIDE_STATUSES.COMPLETED;
     activeRide.completedAt = new Date().toISOString();
-    activeRide.fare = grossFare;
+    activeRide.fare = summary.fare;
+    activeRide.tipAmount = summary.tipAmount;
+    activeRide.platformFee = summary.platformFee;
+    activeRide.driverNetEarnings = summary.netEarnings;
+    activeRide.commissionRate = summary.commissionRate;
     activeRide.fareBreakdown = {
       ...activeRide.fareBreakdown,
-      distanceKm,
-      durationMin,
-      grossFare,
-      platformFee,
-      netEarnings,
+      distanceKm: activeRide.distanceKm || distanceKm,
+      durationMin: activeRide.durationMin || durationMin,
+      grossFare: summary.fare,
+      tipAmount: summary.tipAmount,
+      grossCollected: summary.grossCollected,
+      platformFee: summary.platformFee,
+      netEarnings: summary.netEarnings,
     };
     db.saveActiveRide(activeRide);
 
@@ -597,22 +838,20 @@ router.post('/trips/complete', requireDriver, (req, res) => {
     status: 'completed',
     completedAt: new Date().toISOString(),
     breakdown: {
-      distanceKm,
-      durationMin,
-      grossFare,
-      platformFee,
+      distanceKm: activeRide?.distanceKm || distanceKm,
+      durationMin: activeRide?.durationMin || durationMin,
+      grossFare: summary.fare,
+      tipAmount: summary.tipAmount,
+      grossCollected: summary.grossCollected,
+      commissionRate: summary.commissionRate,
+      platformFee: summary.platformFee,
       taxGST: 0,
       toll,
-      netEarnings,
+      netEarnings: summary.netEarnings,
     },
-    paymentMode: 'cash',
-    collectedAmount: grossFare,
+    paymentMode: activeRide?.paymentMethod || 'cash',
+    collectedAmount: summary.grossCollected,
   });
-});
-
-// 10. Earnings Ledger
-router.get('/earnings', requireDriver, (req, res) => {
-  res.json(earningsLedger);
 });
 
 // 11. Instant UPI Payout Request (Audited)

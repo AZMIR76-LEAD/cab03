@@ -99,20 +99,23 @@ app.get('/api/docs', (req, res) => {
       rides: {
         'GET /api/rides/estimate': 'Dynamic pricing calculation across fleet tiers (?distanceKm, ?durationMin)',
         'POST /api/rides/book': 'Dispatch ride request and initiate captain assignment',
-        'GET /api/rides/active': 'Retrieve live active trip and real-time telematics',
-        'POST /api/rides/advance-simulation': 'Step through lifecycle states manually',
-        'POST /api/rides/cancel': 'Cancel active booking and refund hold',
+        'GET /api/rides/active': 'Retrieve live active trip, unpaid completion, or terminal status (?rideId)',
+        'POST /api/rides/advance-simulation': 'Step through lifecycle states manually (non-production only)',
+        'POST /api/rides/cancel': 'Cancel active booking (passenger)',
+        'POST /api/ride/:rideId/cancel': 'Cancel active assigned ride (driver)',
         'POST /api/rides/:id/rate': 'Submit star rating and trip feedback tags',
         'GET /api/rides/history': 'Retrieve past trip logs (?status=completed|cancelled)',
         'GET /api/rides/:id/receipt': 'Generate detailed itemized GST tax invoice',
       },
       captains: {
         'GET /api/drivers/nearby': 'Fetch live GPS driver coordinates in Dindigul zone',
+        'GET /api/driver/earnings': 'Reconciled partner gross fare, 10% fee, tips, and net earnings',
       },
       wallet: {
         'GET /api/wallet': 'Passenger wallet balance, cashback, and linked payment methods',
-        'POST /api/wallet/topup': 'Add funds to FG DRIVO Money ({ amount })',
-        'POST /api/wallet/add-card': 'Save tokenized payment card ({ cardNumber, expiry })',
+        'POST /api/wallet/create-order': 'Initialize payment gateway order for wallet top-up',
+        'POST /api/wallet/topup': 'Verify gateway settlement and credit FG DRIVO Money',
+        'POST /api/wallet/add-card': 'Save tokenized card metadata (raw PAN/CVV rejected)',
       },
       places: {
         'GET /api/saved-places': 'List saved bookmarks (Home, Work, Favorites)',

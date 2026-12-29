@@ -12,7 +12,7 @@ export const getServerBase = () => {
     if (import.meta.env.VITE_API_URL) {
       return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
     }
-    return isDev ? 'http://10.19.111.166:5000' : 'https://fg-drivo-api-production.up.railway.app';
+    return isDev ? 'http://10.0.2.2:5000' : 'https://fg-drivo-api-production.up.railway.app';
   }
   if (isDev && typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
     return window.location.port === '5000' ? '' : 'http://127.0.0.1:5000';
@@ -139,8 +139,9 @@ export const RideXAPI = {
     method: 'POST',
   }),
 
-  cancelRide: () => request('/rides/cancel', {
+  cancelRide: (rideId = '') => request('/rides/cancel', {
     method: 'POST',
+    body: JSON.stringify(rideId ? { rideId } : {}),
   }),
 
   rateRide: (rideId, ratingData) => request(`/rides/${rideId}/rate`, {

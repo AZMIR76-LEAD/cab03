@@ -132,6 +132,7 @@ export default function RealMap({
   pickupCoords = null,       // [lat, lng] or null
   destinationCoords = null,  // [lat, lng] or null
   driverCoords = null,       // [lat, lng, heading] or null
+  driverPlate = 'TN 57 FG 5007',
   pickupName = 'Dindigul Junction',
   destName = 'Palani Road Bypass',
   tripState = 'idle',        // idle, arriving, in_progress, completed
@@ -139,6 +140,7 @@ export default function RealMap({
   height = '100%',
   interactive = true,
   onLocationSelect = null,
+  onMapClick = null,
   className = '',
   safeTop = false,
   compact = false,
@@ -149,6 +151,10 @@ export default function RealMap({
   const tileLayerRef = useRef(null);
   const markersRef = useRef({ pickup: null, dest: null, driver: null, nearby: [] });
   const routeLayersRef = useRef([]);
+  const onLocationSelectRef = useRef(onLocationSelect);
+  const onMapClickRef = useRef(onMapClick);
+  useEffect(() => { onLocationSelectRef.current = onLocationSelect; }, [onLocationSelect]);
+  useEffect(() => { onMapClickRef.current = onMapClick; }, [onMapClick]);
 
   const [mapStyle, setMapStyle] = useState('voyager'); // 'voyager' | 'dark'
   const [routeMeta, setRouteMeta] = useState(null);
@@ -175,12 +181,14 @@ export default function RealMap({
 
       mapInstanceRef.current = map;
 
-      // Click callback
-      if (onLocationSelect) {
-        map.on('click', (e) => {
-          onLocationSelect({ lat: e.latlng.lat, lng: e.latlng.lng });
-        });
-      }
+      // Click callback (map surface taps only; floating controls stop propagation)
+      map.on('click', (e) => {
+        if (onLocationSelectRef.current) {
+          onLocationSelectRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
+        } else if (onMapClickRef.current) {
+          onMapClickRef.current();
+        }
+      });
     }
 
     const containerEl = mapContainerRef.current;
@@ -220,14 +228,11 @@ export default function RealMap({
       const styleId = mapStyle === 'dark' ? 'navigation-night-v1' : 'streets-v12';
       const tileUrl = useMapbox
         ? `https://api.mapbox.com/styles/v1/mapbox/${styleId}/tiles/256/{z}/{x}/{y}@2x?access_token=${encodeURIComponent(mapboxToken)}`
-        : mapStyle === 'dark'
-          ? 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png'
-          : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
       const layer = L.tileLayer(tileUrl, {
         maxZoom: 19,
         tileSize: 256,
-        ...(useMapbox ? {} : { subdomains: 'abcd' }),
       }).addTo(map);
 
       if (useMapbox) {
@@ -286,16 +291,18 @@ export default function RealMap({
     }
 
     markersRef.current.driver = L.marker([currentDriverPos[0], currentDriverPos[1]], {
-      icon: createCarIcon(currentDriverPos[2] || 0, true, 'TN 57 CE 4819'),
+      icon: createCarIcon(currentDriverPos[2] || 0, true, driverPlate),
     }).addTo(map);
 
-    // E. Nearby Idle Captains
+    // E. Nearby Idle Captains (decorative non-interactive fleet pins)
     markersRef.current.nearby.forEach((m) => map.removeLayer(m));
     markersRef.current.nearby = [];
 
     DINDIGUL_GEO.nearbyCaptains.slice(1).forEach((c) => {
       const nm = L.marker([c.lat, c.lng], {
         icon: createCarIcon(c.heading, false, c.plate),
+        interactive: false,
+        keyboard: false,
       }).addTo(map);
       markersRef.current.nearby.push(nm);
     });
@@ -364,11 +371,36 @@ export default function RealMap({
     return () => {
       cancelled = true;
     };
-  }, [pickupCoords?.[0], pickupCoords?.[1], destinationCoords?.[0], destinationCoords?.[1], driverCoords, tripState, pickupName, destName, showRoute]);
+  }, [pickupCoords?.[0], pickupCoords?.[1], destinationCoords?.[0], destinationCoords?.[1], tripState, pickupName, destName, showRoute]);
 
-  const handleZoomIn = () => mapInstanceRef.current && mapInstanceRef.current.zoomIn();
-  const handleZoomOut = () => mapInstanceRef.current && mapInstanceRef.current.zoomOut();
-  const handleRecenter = () => {
+  // 4. Fast Real-Time Driver Marker Position Updater (moves smoothly without refetching route)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !Array.isArray(driverCoords)) return;
+    const lat = Number(driverCoords[0]);
+    const lng = Number(driverCoords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const heading = Number(driverCoords[2]) || 0;
+    if (markersRef.current.driver) {
+      markersRef.current.driver.setLatLng([lat, lng]);
+      markersRef.current.driver.setIcon(createCarIcon(heading, true, driverPlate));
+    } else {
+      markersRef.current.driver = L.marker([lat, lng], {
+        icon: createCarIcon(heading, true, driverPlate),
+      }).addTo(map);
+    }
+  }, [driverCoords?.[0], driverCoords?.[1], driverCoords?.[2], driverPlate]);
+
+  const handleZoomIn = (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (mapInstanceRef.current) mapInstanceRef.current.zoomIn();
+  };
+  const handleZoomOut = (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (mapInstanceRef.current) mapInstanceRef.current.zoomOut();
+  };
+  const handleRecenter = (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
     if (mapInstanceRef.current) {
       mapInstanceRef.current.flyTo(pickup, 15, { duration: 1 });
     }
@@ -393,11 +425,16 @@ export default function RealMap({
       >
         {/* Style Toggle */}
         <button
-          onClick={() => setMapStyle((s) => (s === 'voyager' ? 'dark' : 'voyager'))}
+          type="button"
+          aria-label="Toggle map style"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMapStyle((s) => (s === 'voyager' ? 'dark' : 'voyager'));
+          }}
           style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: '18px',
+            width: '48px',
+            height: '48px',
+            borderRadius: '24px',
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
             boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
@@ -409,16 +446,18 @@ export default function RealMap({
           }}
           title="Toggle Street / Dark Map"
         >
-          <Layers size={17} />
+          <Layers size={18} />
         </button>
 
         {/* Recenter Pin */}
         <button
+          type="button"
+          aria-label="Recenter map on pickup"
           onClick={handleRecenter}
           style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: '18px',
+            width: '48px',
+            height: '48px',
+            borderRadius: '24px',
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
             boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
@@ -430,16 +469,18 @@ export default function RealMap({
           }}
           title="Recenter on Pickup"
         >
-          <Crosshair size={17} />
+          <Crosshair size={18} />
         </button>
 
         {/* Zoom In */}
         <button
+          type="button"
+          aria-label="Zoom in"
           onClick={handleZoomIn}
           style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: '18px',
+            width: '48px',
+            height: '48px',
+            borderRadius: '24px',
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
             boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
@@ -450,16 +491,18 @@ export default function RealMap({
             color: '#1E1236',
           }}
         >
-          <Plus size={17} />
+          <Plus size={18} />
         </button>
 
         {/* Zoom Out */}
         <button
+          type="button"
+          aria-label="Zoom out"
           onClick={handleZoomOut}
           style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: '18px',
+            width: '48px',
+            height: '48px',
+            borderRadius: '24px',
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
             boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
@@ -470,7 +513,7 @@ export default function RealMap({
             color: '#1E1236',
           }}
         >
-          <Minus size={17} />
+          <Minus size={18} />
         </button>
       </div>
 

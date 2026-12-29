@@ -13,6 +13,7 @@ export default function MapCanvas({
   tripState = 'idle',
   progress = null,
   driverName = 'Arjun K.',
+  driverPlate = 'TN 57 FG 5007',
   carModel = 'Swift Dzire',
   interactive = true,
   onMapClick = null,
@@ -48,41 +49,35 @@ export default function MapCanvas({
     <div
       className={`relative w-full overflow-hidden select-none ${className}`}
       style={{ height, minHeight: '220px', position: 'relative', cursor: onMapClick ? 'pointer' : 'default' }}
-      onClick={onMapClick}
     >
       {hasGoogleKey ? (
-        <GoogleMapCanvas
-          pickupCoords={[pickupLat, pickupLng]}
-          destinationCoords={[destLat, destLng]}
-          driverCoords={driverCoords}
-          pickupName={pickup?.name || 'Dindigul Junction'}
-          destName={destination?.name || 'Palani Road, Dindigul'}
-          tripState={tripState}
-          height="100%"
-        />
+        <div style={{ width: '100%', height: '100%' }} onClick={onMapClick || undefined}>
+          <GoogleMapCanvas
+            pickupCoords={[pickupLat, pickupLng]}
+            destinationCoords={[destLat, destLng]}
+            driverCoords={driverCoords}
+            pickupName={pickup?.name || 'Dindigul Junction'}
+            destName={destination?.name || 'Palani Road, Dindigul'}
+            tripState={tripState}
+            height="100%"
+          />
+        </div>
       ) : (
         <RealMap
           pickupCoords={[pickupLat, pickupLng]}
           destinationCoords={[destLat, destLng]}
           driverCoords={driverCoords}
+          driverPlate={driverPlate}
           pickupName={pickup?.name || 'Dindigul Junction'}
           destName={destination?.name || 'Palani Road, Dindigul'}
           tripState={tripState}
           showRoute={showRoute}
           interactive={interactive}
+          onMapClick={onMapClick}
           safeTop={safeTop}
           compact={compact}
           onRouteMeta={onRouteMeta}
           height="100%"
-        />
-      )}
-      {onMapClick && (
-        <div
-          style={{ position: 'absolute', inset: 0, zIndex: 15, cursor: 'pointer' }}
-          onClick={(e) => {
-            e.stopPropagation();
-            onMapClick();
-          }}
         />
       )}
     </div>

@@ -316,14 +316,115 @@ describe('Integration & Regression Suite: 7 Core Functional Flows & UI Safeguard
     assert.ok(!screenReg.includes("alert('Receipt shared!')"));
     assert.ok(!screenReg.includes("alert('Live trip sharing active!')"));
     assert.ok(!screenReg.includes('RX-99410'));
+    assert.ok(!screenReg.includes('>~ 2.4 km <'));
     assert.ok(screenReg.includes('href="tel:112"'));
+    assert.ok(screenReg.includes('Cancel Ride'));
+    assert.ok(screenReg.includes('Confirm Cancel'));
     assert.ok(screenReg.includes('bookingLockRef'));
+    const realMapSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/common/RealMap.jsx'), 'utf8');
+    const apiSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/api.js'), 'utf8');
+    assert.ok(apiSrc.includes('cancelRide: (rideId = \'\')'));
+    assert.ok(realMapSrc.includes('aria-label="Zoom in"'));
+    assert.ok(realMapSrc.includes('aria-label="Zoom out"'));
+    assert.ok(realMapSrc.includes('aria-label="Toggle map style"'));
+    assert.ok(realMapSrc.includes('aria-label="Recenter map on pickup"'));
     assert.ok(driverHtml.includes('Call 112 Emergency Now'));
     assert.ok(driverHtml.includes('settleRidePay'));
     assert.ok(driverHtml.includes('updateLocBanner'));
+    assert.ok(driverHtml.includes('passenger:telematics'));
+    assert.ok(driverHtml.includes('mapSyncRide'));
+    assert.ok(driverHtml.includes('(!res.ok && !res.success) || !res.ride'));
 
     // Settings persistence & sound wiring
     assert.ok(settingsJs.includes('fg_app_settings'));
     assert.ok(soundJs.includes('getAppSettings().soundEnabled'));
+  });
+
+  it('5. Restores interrupted driver and customer active trips, computes cancel fees, and avoids fallback artifacts', async () => {
+    await fetch(`${baseUrl}/api/driver/${driverPhone}/location`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${driverToken}` },
+      body: JSON.stringify({ lat: 10.3645, lng: 77.9704, isOnline: true, category: 'sedan' }),
+    });
+
+    const staleBkRes = await fetch(`${baseUrl}/api/rides/book`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        pickup: 'Orphaned Pickup',
+        destination: 'Orphaned Destination',
+        pickupCoords: { lat: 10.3644, lng: 77.9702 },
+        destinationCoords: { lat: 10.3712, lng: 77.9810 },
+        category: 'sedan',
+        paymentMethod: 'Google Pay UPI',
+        idempotencyKey: 'bk_stale_' + Date.now(),
+      }),
+    });
+    assert.equal(staleBkRes.status, 201);
+
+    const bkRes = await fetch(`${baseUrl}/api/rides/book`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        pickup: 'Dindigul Bus Stand',
+        destination: 'Collectorate Dindigul',
+        pickupCoords: { lat: 10.3644, lng: 77.9702 },
+        destinationCoords: { lat: 10.3712, lng: 77.9810 },
+        category: 'sedan',
+        paymentMethod: 'Google Pay UPI',
+        idempotencyKey: 'bk_recover_' + Date.now(),
+      }),
+    });
+    const bk = await bkRes.json();
+    assert.equal(bkRes.status, 201);
+
+    await fetch(`${baseUrl}/api/ride/${bk.ride.id}/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${driverToken}` },
+      body: JSON.stringify({ ph: driverPhone, name: 'Recover Driver', vehicleType: 'Sedan', vehicleNumber: 'TN 57 AA 7001' }),
+    });
+    await fetch(`${baseUrl}/api/ride/${bk.ride.id}/arrived`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${driverToken}` },
+      body: JSON.stringify({ ph: driverPhone }),
+    });
+
+    // Customer active-ride recovery (without rideId) must prioritize the live arrived ride over stale finding_driver rides
+    const custRecRes = await fetch(`${baseUrl}/api/rides/active`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    const custRec = await custRecRes.json();
+    assert.equal(custRecRes.status, 200);
+    assert.equal(custRec.ride?.id, bk.ride.id);
+    assert.equal(custRec.ride?.status, 'driver_arrived');
+
+    // Driver cold restart recovery endpoint must return the assigned/arrived ride
+    const drvRecRes = await fetch(`${baseUrl}/api/driver/${driverPhone}/active-ride`, {
+      headers: { Authorization: `Bearer ${driverToken}` },
+    });
+    const drvRec = await drvRecRes.json();
+    assert.equal(drvRecRes.status, 200);
+    assert.equal(drvRec.ride?.id, bk.ride.id);
+    assert.equal(drvRec.ride?.status, 'driver_arrived');
+
+    // Cancelling after driver arrived must report ₹25 cancellation fee
+    const cancelRes = await fetch(`${baseUrl}/api/rides/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({ rideId: bk.ride.id }),
+    });
+    const cancelJson = await cancelRes.json();
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelJson.cancellationFee, 25);
+
+    const rootDir = path.resolve('.');
+    const screenReg = fs.readFileSync(path.join(rootDir, 'src/screens/mobile/ScreenRegistry.jsx'), 'utf8');
+    const realMap = fs.readFileSync(path.join(rootDir, 'src/components/common/RealMap.jsx'), 'utf8');
+    const driverHtml = fs.readFileSync(path.join(rootDir, 'driver/index.html'), 'utf8');
+
+    assert.ok(screenReg.includes('restoreCustomerActiveRide'));
+    assert.ok(!screenReg.includes("GLOBAL_ACTIVE_RIDE?.otp || '4819'"));
+    assert.ok(!realMap.includes('basemaps.cartocdn.com'));
+    assert.ok(driverHtml.includes('restoreActiveTrip'));
   });
 });

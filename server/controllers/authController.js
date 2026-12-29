@@ -198,48 +198,8 @@ export class AuthController {
         );
       }
       user = existingUser;
-      db.set('user', existingUser);
-      if (db.pgPool && db.isPostgresConnected) {
-        try {
-          const userRidesRes = await db.pgPool.query('SELECT * FROM rides WHERE user_id = $1 ORDER BY created_at DESC', [existingUser.id]);
-          if (userRidesRes && userRidesRes.rows) {
-            db.set('rides', userRidesRes.rows.map(row => ({
-              id: row.id,
-              date: new Date(row.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
-              status: row.status,
-              category: row.category || 'FG DRIVO Sedan',
-              pickup: row.pickup_name,
-              pickupCoords: row.pickup_coords,
-              destination: row.drop_name,
-              destinationCoords: row.drop_coords,
-              fare: parseFloat(row.fare),
-              distance: row.distance || '0 km',
-              duration: row.duration || '0 mins',
-              driver: row.driver_name,
-              vehicle: row.vehicle_info,
-              ratingGiven: row.rating_given,
-              paymentMethod: row.payment_method,
-            })));
-          }
-          const userTxRes = await db.pgPool.query('SELECT * FROM transactions WHERE user_id = $1 ORDER BY created_at DESC', [existingUser.id]);
-          if (db.data.wallet) {
-            db.data.wallet.balance = parseFloat(existingUser.walletBalance || 0.0);
-            if (userTxRes && userTxRes.rows) {
-              db.data.wallet.transactions = userTxRes.rows.map(row => ({
-                id: row.id,
-                title: row.title || row.description || 'Transaction',
-                date: new Date(row.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
-                amount: parseFloat(row.amount),
-                type: row.type,
-                status: row.status,
-                gatewayRef: row.gateway_ref,
-              }));
-            }
-          }
-        } catch (e) {
-          console.warn('[PostgreSQL Engine] User state sync error:', e.message);
-        }
-      }
+      // Avoid overwriting global singleton user/rides/wallet caches in multi-user sessions;
+      // authenticated endpoints resolve per-user state from req.auth.sub and PostgreSQL/user maps.
     } else {
       // authMode === 'signup'
       if (existingUser) {

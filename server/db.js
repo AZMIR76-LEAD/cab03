@@ -2265,7 +2265,8 @@ class DatabaseManager {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
       }
-      const tempPath = `${DB_FILE}.tmp.${Date.now()}`;
+      this._saveSeq = (this._saveSeq || 0) + 1;
+      const tempPath = `${DB_FILE}.tmp.${process.pid}.${Date.now()}.${this._saveSeq}`;
       fs.writeFileSync(tempPath, JSON.stringify(this.data, null, 2), 'utf-8');
       fs.renameSync(tempPath, DB_FILE);
     } catch (err) {

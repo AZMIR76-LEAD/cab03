@@ -89,6 +89,48 @@ export const RIDE_LIFECYCLE_STEPS = [
 export const TAX_RATE = 0.05; // 5% GST for mobility
 export const PLATFORM_FEE = 15.0; // ₹15 platform booking fee
 export const DEFAULT_PROMO_DISCOUNT = 20.0; // ₹20 first ride / loyalty discount
+export const DRIVER_COMMISSION_RATE = 0.10; // Authoritative 10% platform fee on fare (0% on driver tips)
+
+export const ACTIVE_DRIVER_TRIP_STATUSES = new Set([
+  RIDE_STATUSES.DRIVER_ASSIGNED,
+  'accepted',
+  RIDE_STATUSES.DRIVER_ARRIVING,
+  RIDE_STATUSES.DRIVER_ARRIVED,
+  RIDE_STATUSES.TRIP_STARTED,
+  RIDE_STATUSES.TRIP_IN_PROGRESS,
+  'in_progress',
+]);
+
+export function findActiveRideForDriver(rides = [], phoneOrDigits = '', excludeRideId = '') {
+  const cleanPhone = String(phoneOrDigits || '').replace(/\D/g, '').slice(-10);
+  const driverId = cleanPhone ? `DRV-${cleanPhone.slice(-4)}` : '';
+  if (!cleanPhone) return null;
+  return (Array.isArray(rides) ? rides : []).find((r) => {
+    if (!r) return false;
+    if (excludeRideId && r.id === excludeRideId) return false;
+    if (!ACTIVE_DRIVER_TRIP_STATUSES.has(String(r.status || '').toLowerCase())) return false;
+    const assignedPhone = String(r.driver?.phone || '').replace(/\D/g, '').slice(-10);
+    if (assignedPhone) return assignedPhone === cleanPhone;
+    return Boolean(driverId && r.driver?.id === driverId);
+  }) || null;
+}
+
+export function computeDriverEarningsSummary(fare = 0, tipAmount = 0, commissionRate = DRIVER_COMMISSION_RATE) {
+  const baseFare = Math.max(0, Math.round(Number(fare) || 0));
+  const tip = Math.max(0, Math.round(Number(tipAmount) || 0));
+  const platformFee = Number((baseFare * commissionRate).toFixed(2));
+  const fareNet = Number((baseFare - platformFee).toFixed(2));
+  const netEarnings = Number((fareNet + tip).toFixed(2));
+  const grossCollected = Number((baseFare + tip).toFixed(2));
+  return {
+    fare: baseFare,
+    tipAmount: tip,
+    commissionRate,
+    platformFee,
+    netEarnings,
+    grossCollected,
+  };
+}
 
 export const SUPPORT_INFO = {
   hotline: '+91 451 242 8800',

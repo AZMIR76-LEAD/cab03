@@ -10,6 +10,8 @@ import { broadcastRideOffer, emitRideEvent, emitAdminEvent } from '../services/s
 import { PushService } from '../services/pushService.js';
 import { ApiError } from '../middleware/errorHandler.js';
 
+const inFlightBookings = new Map(); // `${userId}:${idempotencyKey}` -> Promise<ride>
+
 export class RidesController {
   static async getFareEstimates(req, res, next) {
     try {
@@ -75,13 +77,15 @@ export class RidesController {
     const finalRiderName = currentUser?.name || riderName || 'Passenger';
     const finalRiderPhone = currentUser?.phone || riderPhone || '';
     const userId = currentUser ? currentUser.id : null;
+    const cleanIdempotencyKey = idempotencyKey ? String(idempotencyKey).trim().slice(0, 80) : '';
+    const dedupeKey = cleanIdempotencyKey && userId ? `${userId}:${cleanIdempotencyKey}` : '';
 
-    // Prevent duplicate submissions when client retries with same idempotencyKey
-    if (idempotencyKey && userId) {
+    // Prevent duplicate submissions across both saved active rides and concurrent in-flight requests
+    if (dedupeKey) {
       const existing = db.getAllActiveRides().find(
         (r) =>
           r.userId === userId &&
-          r.idempotencyKey === String(idempotencyKey) &&
+          r.idempotencyKey === cleanIdempotencyKey &&
           r.status !== RIDE_STATUSES.CANCELLED
       );
       if (existing) {
@@ -92,151 +96,180 @@ export class RidesController {
           ride: existing,
         });
       }
-    }
-
-    // Calculate real road distance and traffic duration
-    let distanceKm = Number.isFinite(Number(clientDistanceKm)) && Number(clientDistanceKm) > 0 ? Number(clientDistanceKm) : null;
-    let durationMin = Number.isFinite(Number(clientDurationMin)) && Number(clientDurationMin) > 0 ? Math.round(Number(clientDurationMin)) : null;
-    let routeInfo = null;
-    try {
-      if (pickupCoords && destinationCoords) {
-        routeInfo = await RoutesService.getDirections({
-          origin: pickupCoords,
-          destination: destinationCoords,
-        });
-        if (routeInfo && routeInfo.distanceKm) {
-          distanceKm = routeInfo.distanceKm;
-          durationMin = routeInfo.durationMin;
+      if (inFlightBookings.has(dedupeKey)) {
+        const pendingRide = await inFlightBookings.get(dedupeKey);
+        if (pendingRide) {
+          return res.json({
+            success: true,
+            deduplicated: true,
+            message: 'Existing ride request returned safely.',
+            ride: pendingRide,
+          });
         }
       }
-    } catch (e) {
-      console.warn('[RidesController] Route calculation fallback:', e.message);
-    }
-    if (!distanceKm || !durationMin) {
-      distanceKm = Number((DispatchAlgorithmService.calculateHaversineDistance(pickupCoords, destinationCoords) * 1.25).toFixed(2)) || 1.2;
-      durationMin = Math.max(4, Math.round(distanceKm * 2.8));
     }
 
-    const pricing = VEHICLE_PRICING[category] || VEHICLE_PRICING.sedan;
-    const fareDetails = calculateFare(category, distanceKm, durationMin);
-    const totalFare = fare && Number(fare) > 0 ? Math.round(Number(fare)) : fareDetails.total;
-    const consistentBreakdown = {
-      ...fareDetails.breakdown,
-      estimatedTotal: fareDetails.total,
-      negotiatedAdjustment: totalFare !== fareDetails.total ? totalFare - fareDetails.total : 0,
-      total: totalFare,
-    };
-
-    const rideId = 'RX-' + Math.floor(10000 + Math.random() * 90000);
-
-    const normalizeCat = (cat) => {
-      if (!cat) return '';
-      const c = String(cat).toLowerCase().trim();
-      if (c === 'all') return '';
-      if (c.includes('suv')) return 'suv';
-      if (c.includes('mini')) return 'mini';
-      if (c.includes('premium')) return 'premium';
-      if (c.includes('sedan')) return 'sedan';
-      return c;
-    };
-
-    const targetCategory = normalizeCat(category);
-
-    const newRide = {
-      id: rideId,
-      userId,
-      idempotencyKey: idempotencyKey ? String(idempotencyKey).slice(0, 80) : '',
-      shareToken: crypto.randomBytes(12).toString('hex'),
-      createdAt: new Date().toISOString(),
-      status: RIDE_STATUSES.FINDING_DRIVER,
-      category: pricing.name,
-      vehicleType: targetCategory,
-      pickup: pickup || 'Pickup Point',
-      destination: destination || 'Destination Point',
-      pickupCoords,
-      destinationCoords,
-      route: routeInfo,
-      distanceKm,
-      durationMin,
-      fare: totalFare,
-      fareBreakdown: consistentBreakdown,
-      paymentMethod,
-      paymentStatus: 'Pending',
-      otp: String(Math.floor(1000 + Math.random() * 9000)),
-      riderName: finalRiderName,
-      riderPhone: finalRiderPhone,
-      declinedBy: [],
-      driver: null, // NO DEFAULT DRIVER - Waiting for real driver in Driver App
-      telematics: {
-        etaMinutes: 3,
-        distanceToPickupKm: 1.2,
-        driverCoords: null,
-        heading: 90,
-        lastUpdated: new Date().toISOString(),
-      },
-    };
-
-    db.saveActiveRide(newRide);
-
-    const drivers = db.get('drivers') || [];
-    const onlineDrivers = drivers.filter((d) => {
-      if (!d.isOnline) return false;
-      const driverCat = normalizeCat(d.vehicle?.category || d.vehicle?.model || d.vehicleType);
-      return !driverCat || driverCat === targetCategory;
-    });
-    const hasOnlineDrivers = onlineDrivers.length > 0;
-
-    // Broadcast ride offer to real connected driver partners matching this vehicle category
-    broadcastRideOffer({
-      offerId: 'OFFER-' + Math.floor(1000 + Math.random() * 9000),
-      tripId: rideId,
-      rideId,
-      category: targetCategory,
-      vehicleType: targetCategory,
-      categoryName: pricing.name,
-      pickupArea: newRide.pickup,
-      pickupDistanceKm: 1.2,
-      pickupEtaMins: 3,
-      destinationArea: newRide.destination,
-      estimatedEarnings: Math.round(totalFare * 0.88),
-      fare: totalFare,
-      distanceKm,
-      pickupCoords,
-      destinationCoords,
-      riderName: newRide.riderName,
-      riderPhone: newRide.riderPhone,
-      timeoutSeconds: 30,
-    });
-
-    console.log(`\x1b[32m[Dispatch]\x1b[0m New ride ${rideId} (${targetCategory}) broadcasted to driver pool: ${newRide.pickup} -> ${newRide.destination} (₹${totalFare}) [Matching Online: ${onlineDrivers.length}]`);
-
-    emitAdminEvent('admin:fleet_updated', { type: 'ride_requested', rideId, fare: totalFare, category: targetCategory });
-    PushService.send({
-      role: 'driver',
-      category: 'ride_offer',
-      title: `New ${pricing.name} Ride · ₹${totalFare}`,
-      body: `${newRide.pickup} → ${newRide.destination} (${distanceKm} km)`,
-      data: { rideId, category: targetCategory, fare: totalFare },
-    }).catch(() => {});
-
-    if (!hasOnlineDrivers) {
-      console.log(`\x1b[33m[Dispatch]\x1b[0m 0 drivers currently online for ${targetCategory} ride ${rideId}`);
-      setTimeout(() => {
-        emitRideEvent(rideId, 'ride:no_drivers_available', {
-          rideId,
-          category: targetCategory,
-          message: "Drivers couldn't be reached at this moment",
-        });
-      }, 3000);
+    let resolveInFlight;
+    let rejectInFlight;
+    if (dedupeKey) {
+      const lockPromise = new Promise((resolve, reject) => {
+        resolveInFlight = resolve;
+        rejectInFlight = reject;
+      });
+      inFlightBookings.set(dedupeKey, lockPromise);
     }
 
-    return res.status(201).json({
-      success: true,
-      message: 'Ride request dispatched. Waiting for active driver partner.',
-      ride: newRide,
-      hasOnlineDrivers,
-      onlineDriversCount: onlineDrivers.length,
-    });
+    try {
+      // Calculate real road distance and traffic duration
+      let distanceKm = Number.isFinite(Number(clientDistanceKm)) && Number(clientDistanceKm) > 0 ? Number(clientDistanceKm) : null;
+      let durationMin = Number.isFinite(Number(clientDurationMin)) && Number(clientDurationMin) > 0 ? Math.round(Number(clientDurationMin)) : null;
+      let routeInfo = null;
+      try {
+        if (pickupCoords && destinationCoords) {
+          routeInfo = await RoutesService.getDirections({
+            origin: pickupCoords,
+            destination: destinationCoords,
+          });
+          if (routeInfo && routeInfo.distanceKm) {
+            distanceKm = routeInfo.distanceKm;
+            durationMin = routeInfo.durationMin;
+          }
+        }
+      } catch (e) {
+        console.warn('[RidesController] Route calculation fallback:', e.message);
+      }
+      if (!distanceKm || !durationMin) {
+        distanceKm = Number((DispatchAlgorithmService.calculateHaversineDistance(pickupCoords, destinationCoords) * 1.25).toFixed(2)) || 1.2;
+        durationMin = Math.max(4, Math.round(distanceKm * 2.8));
+      }
+
+      const pricing = VEHICLE_PRICING[category] || VEHICLE_PRICING.sedan;
+      const fareDetails = calculateFare(category, distanceKm, durationMin);
+      const totalFare = fare && Number(fare) > 0 ? Math.round(Number(fare)) : fareDetails.total;
+      const consistentBreakdown = {
+        ...fareDetails.breakdown,
+        estimatedTotal: fareDetails.total,
+        negotiatedAdjustment: totalFare !== fareDetails.total ? totalFare - fareDetails.total : 0,
+        total: totalFare,
+      };
+
+      const rideId = 'RX-' + Math.floor(10000 + Math.random() * 90000);
+
+      const normalizeCat = (cat) => {
+        if (!cat) return '';
+        const c = String(cat).toLowerCase().trim();
+        if (c === 'all') return '';
+        if (c.includes('suv')) return 'suv';
+        if (c.includes('mini')) return 'mini';
+        if (c.includes('premium')) return 'premium';
+        if (c.includes('sedan')) return 'sedan';
+        return c;
+      };
+
+      const targetCategory = normalizeCat(category);
+
+      const newRide = {
+        id: rideId,
+        userId,
+        idempotencyKey: cleanIdempotencyKey,
+        shareToken: crypto.randomBytes(12).toString('hex'),
+        createdAt: new Date().toISOString(),
+        status: RIDE_STATUSES.FINDING_DRIVER,
+        category: pricing.name,
+        vehicleType: targetCategory,
+        pickup: pickup || 'Pickup Point',
+        destination: destination || 'Destination Point',
+        pickupCoords,
+        destinationCoords,
+        route: routeInfo,
+        distanceKm,
+        durationMin,
+        fare: totalFare,
+        fareBreakdown: consistentBreakdown,
+        paymentMethod,
+        paymentStatus: 'Pending',
+        otp: String(Math.floor(1000 + Math.random() * 9000)),
+        riderName: finalRiderName,
+        riderPhone: finalRiderPhone,
+        declinedBy: [],
+        driver: null, // NO DEFAULT DRIVER - Waiting for real driver in Driver App
+        telematics: {
+          etaMinutes: 3,
+          distanceToPickupKm: 1.2,
+          driverCoords: null,
+          heading: 90,
+          lastUpdated: new Date().toISOString(),
+        },
+      };
+
+      db.saveActiveRide(newRide);
+      if (resolveInFlight) resolveInFlight(newRide);
+
+      const drivers = db.get('drivers') || [];
+      const onlineDrivers = drivers.filter((d) => {
+        if (!d.isOnline) return false;
+        const driverCat = normalizeCat(d.vehicle?.category || d.vehicle?.model || d.vehicleType);
+        return !driverCat || driverCat === targetCategory;
+      });
+      const hasOnlineDrivers = onlineDrivers.length > 0;
+
+      // Broadcast ride offer to real connected driver partners matching this vehicle category
+      broadcastRideOffer({
+        offerId: 'OFFER-' + Math.floor(1000 + Math.random() * 9000),
+        tripId: rideId,
+        rideId,
+        category: targetCategory,
+        vehicleType: targetCategory,
+        categoryName: pricing.name,
+        pickupArea: newRide.pickup,
+        pickupDistanceKm: 1.2,
+        pickupEtaMins: 3,
+        destinationArea: newRide.destination,
+        estimatedEarnings: Math.round(totalFare * 0.90),
+        fare: totalFare,
+        distanceKm,
+        pickupCoords,
+        destinationCoords,
+        riderName: newRide.riderName,
+        riderPhone: newRide.riderPhone,
+        timeoutSeconds: 30,
+      });
+
+      console.log(`\x1b[32m[Dispatch]\x1b[0m New ride ${rideId} (${targetCategory}) broadcasted to driver pool: ${newRide.pickup} -> ${newRide.destination} (₹${totalFare}) [Matching Online: ${onlineDrivers.length}]`);
+
+      emitAdminEvent('admin:fleet_updated', { type: 'ride_requested', rideId, fare: totalFare, category: targetCategory });
+      PushService.send({
+        role: 'driver',
+        category: 'ride_offer',
+        title: `New ${pricing.name} Ride · ₹${totalFare}`,
+        body: `${newRide.pickup} → ${newRide.destination} (${distanceKm} km)`,
+        data: { rideId, category: targetCategory, fare: totalFare },
+      }).catch(() => {});
+
+      if (!hasOnlineDrivers) {
+        console.log(`\x1b[33m[Dispatch]\x1b[0m 0 drivers currently online for ${targetCategory} ride ${rideId}`);
+        setTimeout(() => {
+          emitRideEvent(rideId, 'ride:no_drivers_available', {
+            rideId,
+            category: targetCategory,
+            message: "Drivers couldn't be reached at this moment",
+          });
+        }, 3000);
+      }
+
+      return res.status(201).json({
+        success: true,
+        message: 'Ride request dispatched. Waiting for active driver partner.',
+        ride: newRide,
+        hasOnlineDrivers,
+        onlineDriversCount: onlineDrivers.length,
+      });
+    } catch (err) {
+      if (rejectInFlight) rejectInFlight(err);
+      throw err;
+    } finally {
+      if (dedupeKey) inFlightBookings.delete(dedupeKey);
+    }
   }
 
   static async getActiveRide(req, res) {
@@ -247,23 +280,66 @@ export class RidesController {
     }
 
     let activeRide = null;
+    let terminalStatus = null;
     if (rideId) {
       const candidate = db.getActiveRide(rideId);
       if (candidate && candidate.userId && candidate.userId !== currentUser.id) {
         throw new ApiError('Forbidden: you cannot access another passenger ride.', 403);
       }
       if (candidate && candidate.userId === currentUser.id) {
+        const st = String(candidate.status || '').toLowerCase();
+        if (st === 'cancelled' || (st === 'completed' && candidate.paymentStatus === 'Paid')) {
+          return res.json({
+            active: false,
+            ride: candidate,
+            terminalStatus: st,
+          });
+        }
         activeRide = candidate;
+      } else {
+        const legacyRides = Array.isArray(db.get('rides')) ? db.get('rides') : [];
+        const historyRides = Array.isArray(db.get('rideHistory')) ? db.get('rideHistory') : [];
+        const archived = [...historyRides, ...legacyRides].find((r) => r && r.id === rideId);
+        if (archived && archived.userId && archived.userId !== currentUser.id) {
+          throw new ApiError('Forbidden: you cannot access another passenger ride.', 403);
+        }
+        if (archived && (!archived.userId || archived.userId === currentUser.id)) {
+          return res.json({
+            active: false,
+            ride: archived,
+            terminalStatus: String(archived.status || '').toLowerCase() || 'completed',
+          });
+        }
       }
     } else {
       const allRides = db.getAllActiveRides();
-      activeRide = allRides.find(
-        (r) => r.userId === currentUser.id && r.status !== 'Completed' && r.status !== 'cancelled'
-      ) || null;
+      const statusWeight = (status) => {
+        const s = String(status || '').toLowerCase();
+        if (s === 'in_progress' || s === 'trip_started' || s === 'trip_in_progress') return 5;
+        if (s === 'driver_arrived') return 4;
+        if (s === 'driver_arriving' || s === 'driver_assigned' || s === 'accepted') return 3;
+        if (s === 'completed') return 2;
+        return 1;
+      };
+      const matching = allRides
+        .filter((r) => {
+          if (!r || r.userId !== currentUser.id) return false;
+          const st = String(r.status || '').toLowerCase();
+          if (st === 'cancelled') return false;
+          if (st === 'completed') return r.paymentStatus !== 'Paid';
+          return true;
+        })
+        .sort((a, b) => {
+          const wDiff = statusWeight(b.status) - statusWeight(a.status);
+          if (wDiff !== 0) return wDiff;
+          return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        });
+      activeRide = matching[0] || null;
     }
     return res.json({
       active: !!activeRide,
       ride: activeRide,
+      ...(terminalStatus ? { terminalStatus } : {}),
     });
   }
 
@@ -290,19 +366,30 @@ export class RidesController {
     const { rideId } = req.body || req.query || {};
     const target = rideId
       ? db.getActiveRide(rideId)
-      : db.getAllActiveRides().find((r) => r.userId === currentUser.id);
+      : db.getAllActiveRides()
+          .slice()
+          .sort((a, b) => new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime())
+          .find((r) => r.userId === currentUser.id);
 
+    let cancellationFee = 0;
     if (target) {
       if (target.userId && target.userId !== currentUser.id) {
         throw new ApiError('Forbidden: cannot cancel another passenger ride.', 403);
       }
+      if (target.status === RIDE_STATUSES.DRIVER_ARRIVED) {
+        cancellationFee = 25;
+      }
       target.status = 'cancelled';
-      emitRideEvent(target.id, 'ride:cancelled', { rideId: target.id, id: target.id, message: 'Ride cancelled' });
+      target.cancellationFee = cancellationFee;
+      emitRideEvent(target.id, 'ride:cancelled', { rideId: target.id, id: target.id, cancellationFee, message: 'Ride cancelled' });
       db.removeActiveRide(target.id);
     }
     return res.json({
       success: true,
-      message: 'Active ride request cancelled successfully.',
+      cancellationFee,
+      message: cancellationFee > 0
+        ? `Ride cancelled. A ₹${cancellationFee} driver wait fee applies.`
+        : 'Active ride request cancelled successfully.',
     });
   }
 
@@ -354,9 +441,15 @@ export class RidesController {
           distance: activeRide.distanceKm + ' km',
           duration: activeRide.durationMin + ' mins',
           driver: activeRide.driver ? activeRide.driver.name : 'Vikram Rathore',
+          driverPhone: activeRide.driver?.phone || '',
           vehicle: activeRide.driver && activeRide.driver.vehicle ? activeRide.driver.vehicle.model : 'FG DRIVO Fleet',
           ratingGiven: stars,
           paymentMethod: activeRide.paymentMethod,
+          paymentStatus: activeRide.paymentStatus || 'Paid',
+          transactionId: activeRide.transactionId || '',
+          tipAmount: Number(activeRide.tipAmount || 0),
+          platformFee: Number(activeRide.platformFee ?? Math.round((Number(activeRide.fare) || 0) * 0.10)),
+          driverNetEarnings: Number(activeRide.driverNetEarnings ?? (Math.round((Number(activeRide.fare) || 0) * 0.90) + Number(activeRide.tipAmount || 0))),
         },
         ...list,
       ]);

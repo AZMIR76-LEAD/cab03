@@ -4,7 +4,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RideXAPI } from './services/api';
 import { DeviceLocation } from './services/deviceLocation';
-import { applyAutoGpsFix } from './screens/mobile/ScreenRegistry';
+import {
+  applyAutoGpsFix,
+  clearCustomerActiveRide,
+  getActiveRideSnapshot,
+  persistBookingDraft,
+  restoreCustomerActiveRide,
+  setDriverCancelledNotice,
+} from './screens/mobile/ScreenRegistry';
 import { getAppSettings } from './utils/appSettings';
 import { socketService } from './services/socket';
 import {
@@ -97,33 +104,76 @@ function getInitialScreen() {
       const hash = window.location.hash.replace('#', '').trim();
       const params = new URLSearchParams(window.location.search);
 
-      // Optional dev bypass: ?nosplash=true
-      if (params.get('nosplash') === 'true') {
-        if (hash && ALL_MOBILE_SCREENS.some((s) => s.id === hash)) return hash;
-        const saved = localStorage.getItem('fg_active_screen');
-        if (saved && ALL_MOBILE_SCREENS.some((s) => s.id === saved)) return saved;
-        return 's07_home';
+      if (params.get('replay') === 'splash') return 's01_splash';
+
+      // Fast-path warm/deep-link navigation when hash is a valid mobile screen
+      if (hash && hash !== 's01_splash' && ALL_MOBILE_SCREENS.some((s) => s.id === hash)) {
+        return hash;
       }
 
-      // If user opened with a specific hash (e.g. #s28_wallet), preserve it for post-splash navigation
-      if (hash && hash !== 's01_splash' && ALL_MOBILE_SCREENS.some((s) => s.id === hash)) {
-        sessionStorage.setItem('fg_target_screen', hash);
+      // Returning authenticated user or explicit nosplash bypass skips blocking splash delay
+      const hasAuth = Boolean(localStorage.getItem('fg_auth_token') || sessionStorage.getItem('fg_auth_token'));
+      const saved = localStorage.getItem('fg_active_screen');
+      if (params.get('nosplash') === 'true' || hasAuth) {
+        if (saved && saved !== 's01_splash' && saved !== 's02_onboarding' && ALL_MOBILE_SCREENS.some((s) => s.id === saved)) {
+          return saved;
+        }
+        return hasAuth ? 's07_home' : 's03_login';
       }
     }
   } catch (e) { }
-  // Always start on the animated starting splash screen (Screen01Splash) on app launch!
   return 's01_splash';
 }
 
 export default function App() {
   const initialScreen = getInitialScreen();
   const [currentMobileScreen, setCurrentMobileScreen] = useState(initialScreen);
-  const [selectedVehicle, setSelectedVehicle] = useState('sedan');
+  const [selectedVehicle, setSelectedVehicle] = useState(() => {
+    try {
+      return localStorage.getItem('fg_selected_vehicle') || 'sedan';
+    } catch {
+      return 'sedan';
+    }
+  });
   const [historyStack, setHistoryStack] = useState([initialScreen]);
   const [pushBanner, setPushBanner] = useState(null);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
+  const [offlineRecovery, setOfflineRecovery] = useState(null);
+  const [activeTripBackPrompt, setActiveTripBackPrompt] = useState(false);
   const historyStackRef = useRef([initialScreen]);
+  const currentScreenRef = useRef(initialScreen);
+  const inFlightSyncRef = useRef(null);
+  const lastBackAtRef = useRef(0);
+  const backPromptRef = useRef(false);
 
   historyStackRef.current = historyStack;
+  currentScreenRef.current = currentMobileScreen;
+  backPromptRef.current = activeTripBackPrompt;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('fg_selected_vehicle', selectedVehicle);
+    } catch { }
+  }, [selectedVehicle]);
+
+  // Dismiss native Capacitor splash immediately once React mounts
+  useEffect(() => {
+    import('@capacitor/splash-screen')
+      .then(({ SplashScreen }) => SplashScreen?.hide?.())
+      .catch(() => { });
+  }, []);
+
+  // Track network online/offline status globally across all screens
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Ensure focused mobile inputs scroll cleanly into view above the keyboard
   useEffect(() => {
@@ -157,8 +207,10 @@ export default function App() {
 
   // Screen Navigation with History Support
   const handleNavigate = useCallback((screenId) => {
+    persistBookingDraft();
+    setActiveTripBackPrompt(false);
     setCurrentMobileScreen(screenId);
-    setHistoryStack((prev) => [...prev, screenId]);
+    setHistoryStack((prev) => (prev[prev.length - 1] === screenId ? prev : [...prev, screenId]));
 
     // Push browser history state for back button sync and refresh preservation
     try {
@@ -200,17 +252,47 @@ export default function App() {
     }
   }, [currentMobileScreen]);
 
-  // Android Native Hardware Back Button & Popstate Hook
+  const handleBackRef = useRef(handleBack);
+  const handleNavigateRef = useRef(handleNavigate);
+  handleBackRef.current = handleBack;
+  handleNavigateRef.current = handleNavigate;
+
+  // Android Native Hardware Back Button & Popstate Hook (registered once with refs)
   useEffect(() => {
-    // 1. Hook Capacitor Native Android Hardware Back Button
+    const ACTIVE_RIDE_GUARD_SCREENS = new Set([
+      's14_finding_driver',
+      's15_driver_assigned',
+      's16_driver_arriving',
+      's17_driver_arrived',
+      's18_trip_started',
+      's19_trip_in_progress',
+      's20_trip_completed',
+    ]);
     let backListener;
     try {
       import('@capacitor/app').then(({ App: CapApp }) => {
         CapApp.addListener('backButton', () => {
+          const now = Date.now();
+          if (now - lastBackAtRef.current < 300) return;
+          lastBackAtRef.current = now;
+
+          const cur = currentScreenRef.current;
+          if (backPromptRef.current) {
+            setActiveTripBackPrompt(false);
+            return;
+          }
+          if (cur === 's21_confirm_payment') {
+            handleNavigateRef.current('s20_trip_completed');
+            return;
+          }
+          if (ACTIVE_RIDE_GUARD_SCREENS.has(cur)) {
+            setActiveTripBackPrompt(true);
+            return;
+          }
           if (historyStackRef.current.length > 1) {
-            handleBack();
-          } else if (currentMobileScreen !== 's07_home' && currentMobileScreen !== 's01_splash') {
-            handleNavigate('s07_home');
+            handleBackRef.current();
+          } else if (cur !== 's07_home' && cur !== 's01_splash') {
+            handleNavigateRef.current('s07_home');
           } else {
             CapApp.exitApp();
           }
@@ -220,7 +302,7 @@ export default function App() {
       // Running outside Capacitor
     }
 
-    // 2. Hook Browser Popstate for Web / PWA back navigation
+    // Hook Browser Popstate for Web / PWA back navigation
     const handlePopState = (e) => {
       const targetScreen = e.state?.screen || (window.location.hash ? window.location.hash.replace('#', '') : null);
       if (targetScreen && ALL_MOBILE_SCREENS.some((s) => s.id === targetScreen)) {
@@ -229,7 +311,7 @@ export default function App() {
           localStorage.setItem('fg_active_screen', targetScreen);
         } catch (err) { }
       } else {
-        handleBack();
+        handleBackRef.current();
       }
     };
 
@@ -238,7 +320,7 @@ export default function App() {
       window.removeEventListener('popstate', handlePopState);
       if (backListener && backListener.remove) backListener.remove();
     };
-  }, [handleBack, handleNavigate, currentMobileScreen]);
+  }, []);
 
   // Real-time Push Notification Relay & Device Registration (only when authenticated)
   useEffect(() => {
@@ -282,6 +364,20 @@ export default function App() {
       } catch { }
     });
 
+    const preStartScreens = ['s14_finding_driver', 's15_driver_assigned', 's16_driver_arriving', 's17_driver_arrived'];
+    if (preStartScreens.includes(currentMobileScreen)) {
+      const snap = getActiveRideSnapshot();
+      if (snap?.id) {
+        DeviceLocation.getCurrentPosition({ enableHighAccuracy: getAppSettings().highAccuracyGps !== false, timeout: 6000 })
+          .then((pos) => {
+            if (pos && !pos.isFallback) {
+              socketService.emitPassengerTelemetry(snap.id, { lat: pos.latitude, lng: pos.longitude, accuracy: pos.accuracy });
+            }
+          })
+          .catch(() => { });
+      }
+    }
+
     return () => {
       unbindPush();
     };
@@ -290,24 +386,43 @@ export default function App() {
   // Automatic GPS permission & live fix every time app opens or resumes
   useEffect(() => {
     let active = true;
-    let stopWatch = null;
+    let stopWatchFn = null;
+    let gpsPollTimer = null;
+
+    let lastCustTelemetryAt = 0;
+    const shareLiveCustomerGps = (lat, lng, accuracy) => {
+      const now = Date.now();
+      if (now - lastCustTelemetryAt < 3500) return;
+      const snap = getActiveRideSnapshot();
+      const st = String(snap?.status || '').toLowerCase();
+      if (snap?.id && ['finding_driver', 'offered', 'driver_assigned', 'accepted', 'driver_arriving', 'driver_arrived'].includes(st)) {
+        lastCustTelemetryAt = now;
+        socketService.emitPassengerTelemetry(snap.id, { lat, lng, accuracy });
+      }
+    };
+
+    const reportGpsUnavailable = (denied = false) => {
+      if (!active) return;
+      applyAutoGpsFix(null, null, '', false, {
+        isFallback: true,
+        permission: denied ? 'denied' : 'unavailable',
+        reason: denied
+          ? 'Location permission denied — set pickup manually'
+          : 'GPS disabled or signal lost — turn on Location to keep tracking live',
+      });
+    };
 
     const runAutoGps = async () => {
       try {
         const granted = await DeviceLocation.requestPermission();
         const highAcc = getAppSettings().highAccuracyGps !== false;
-        const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 10000 });
+        const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 6000, maximumAge: 3000 });
         if (!active || !pos) return;
-        if (pos.isFallback) {
-          applyAutoGpsFix(pos.latitude, pos.longitude, '', false, {
-            isFallback: true,
-            permission: granted ? 'unavailable' : 'denied',
-            reason: granted
-              ? 'GPS unavailable — using approximate zone'
-              : 'Location permission denied — tap to set manually',
-          });
+        if (pos.isFallback || pos.isCached) {
+          reportGpsUnavailable(!granted);
           return;
         }
+        shareLiveCustomerGps(pos.latitude, pos.longitude, pos.accuracy);
         let shortAddr = '';
         try {
           shortAddr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude);
@@ -319,14 +434,39 @@ export default function App() {
             accuracy: pos.accuracy,
           });
         }
-      } catch { /* GPS may still be initializing; watchPosition will pick up */ }
+      } catch {
+        reportGpsUnavailable(false);
+      }
     };
 
     runAutoGps();
-    stopWatch = DeviceLocation.watchPosition(async (pos) => {
-      if (!active || !pos || pos.isFallback) return;
-      applyAutoGpsFix(pos.latitude, pos.longitude, '');
-    });
+    DeviceLocation.watchPosition(
+      async (pos) => {
+        if (!active || !pos || pos.isFallback) return;
+        applyAutoGpsFix(pos.latitude, pos.longitude, '', false, {
+          isFallback: false,
+          permission: 'granted',
+          accuracy: pos.accuracy,
+        });
+        shareLiveCustomerGps(pos.latitude, pos.longitude, pos.accuracy);
+      },
+      (err) => {
+        const denied = err && (err.code === 1 || /denied/i.test(String(err.message || '')));
+        reportGpsUnavailable(denied);
+      }
+    ).then((fn) => {
+      if (!active && typeof fn === 'function') fn();
+      else stopWatchFn = fn;
+    }).catch(() => { });
+
+    // Poll GPS health every 4s during an active trip so toggling Location OFF mid-trip warns quickly
+    gpsPollTimer = setInterval(() => {
+      const snap = getActiveRideSnapshot();
+      const st = String(snap?.status || '').toLowerCase();
+      if (snap?.id && ['driver_assigned', 'accepted', 'driver_arriving', 'driver_arrived', 'trip_started', 'trip_in_progress', 'in_progress'].includes(st)) {
+        runAutoGps();
+      }
+    }, 4000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -337,19 +477,144 @@ export default function App() {
 
     return () => {
       active = false;
-      if (typeof stopWatch === 'function') stopWatch();
+      if (typeof stopWatchFn === 'function') stopWatchFn();
+      if (gpsPollTimer) clearInterval(gpsPollTimer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  // Hydrate and sync active ride across cold restarts, resume from Home/Recent Apps, phone calls & reconnects
+  const syncActiveRide = useCallback(async () => {
+    const token =
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_auth_token')) ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('fg_auth_token') : null);
+    if (!token) return null;
+    if (inFlightSyncRef.current) return inFlightSyncRef.current;
+
+    const localSnap = getActiveRideSnapshot();
+    const run = (async () => {
+      try {
+        socketService.connect();
+        if (localSnap?.id) socketService.subscribeToRide(localSnap.id);
+
+        const res = await RideXAPI.getActiveRide(localSnap?.id || undefined);
+        setOfflineRecovery(null);
+        const cur = currentScreenRef.current;
+
+        if (res?.terminalStatus === 'cancelled') {
+          const reason = res?.ride?.cancelReason ? ` (${res.ride.cancelReason})` : '';
+          setDriverCancelledNotice(
+            res?.ride?.cancelledBy === 'driver'
+              ? `Driver cancelled this ride${reason}. Please book another ride.`
+              : `Your ride was cancelled${reason}.`
+          );
+          clearCustomerActiveRide();
+          setCurrentMobileScreen('s07_home');
+          return 's07_home';
+        }
+
+        if (res?.terminalStatus === 'completed' && res?.ride?.paymentStatus === 'Paid') {
+          const receiptScreen = restoreCustomerActiveRide(res.ride);
+          clearCustomerActiveRide();
+          const tripScreens = ['s01_splash', 's07_home', 's14_finding_driver', 's15_driver_assigned', 's16_driver_arriving', 's17_driver_arrived', 's18_trip_started', 's19_trip_in_progress', 's20_trip_completed', 's21_confirm_payment'];
+          if (receiptScreen && tripScreens.includes(cur)) {
+            setCurrentMobileScreen(receiptScreen);
+          }
+          return receiptScreen;
+        }
+
+        if (res?.active && res?.ride) {
+          const targetScreen = restoreCustomerActiveRide(res.ride);
+          if (targetScreen) {
+            try {
+              if (cur === 's01_splash') {
+                sessionStorage.setItem('fg_target_screen', targetScreen);
+              }
+              localStorage.setItem('fg_active_screen', targetScreen);
+            } catch (e) { }
+            const liveStatuses = ['finding_driver', 'driver_assigned', 'driver_arrived', 'trip_started', 'trip_in_progress', 'completed'];
+            const liveScreens = ['s14_finding_driver', 's15_driver_assigned', 's16_driver_arriving', 's17_driver_arrived', 's18_trip_started', 's19_trip_in_progress', 's20_trip_completed', 's21_confirm_payment'];
+            const keepSubScreen =
+              (cur === 's21_confirm_payment' && targetScreen === 's20_trip_completed') ||
+              (cur === 's16_driver_arriving' && targetScreen === 's15_driver_assigned') ||
+              cur === 's31_safety' ||
+              cur === 's32_emergency_contacts';
+            if (cur !== 's01_splash' && !keepSubScreen && (liveScreens.includes(cur) || liveStatuses.includes(String(res.ride.status || '').toLowerCase()))) {
+              setCurrentMobileScreen(targetScreen);
+            }
+          }
+          return targetScreen;
+        }
+
+        // No active ride on server: clear stale local active lock if we were sitting on an active-trip screen
+        if (localSnap?.id) {
+          clearCustomerActiveRide();
+          if (['s14_finding_driver', 's15_driver_assigned', 's16_driver_arriving', 's17_driver_arrived', 's18_trip_started', 's19_trip_in_progress', 's20_trip_completed'].includes(cur)) {
+            setCurrentMobileScreen('s07_home');
+          }
+        }
+        return null;
+      } catch {
+        if (localSnap?.id) {
+          setOfflineRecovery({
+            rideId: localSnap.id,
+            status: localSnap.status || 'active',
+            pickup: localSnap.pickup || 'Pickup',
+            destination: localSnap.destination || 'Destination',
+          });
+        }
+        return null;
+      } finally {
+        inFlightSyncRef.current = null;
+      }
+    })();
+
+    inFlightSyncRef.current = run;
+    return run;
+  }, []);
+
+  useEffect(() => {
+    syncActiveRide();
+    let appStateListener;
+    try {
+      import('@capacitor/app').then(({ App: CapApp }) => {
+        CapApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) {
+            syncActiveRide();
+          }
+        }).then((l) => { appStateListener = l; });
+      }).catch(() => { });
+    } catch { }
+
+    const onResumeOnline = () => { syncActiveRide(); };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncActiveRide();
+    };
+    window.addEventListener('online', onResumeOnline);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      window.removeEventListener('online', onResumeOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+      if (appStateListener && appStateListener.remove) appStateListener.remove();
+    };
+  }, [syncActiveRide]);
 
   // Native Android Status Bar Coloring
   useEffect(() => {
     try {
       import('@capacitor/status-bar').then(({ StatusBar, Style }) => {
-        const darkScreens = ['s01_splash', 's14_finding_driver'];
-        if (darkScreens.includes(currentMobileScreen)) {
+        const darkHeaderScreens = [
+          's01_splash', 's02_onboarding', 's08_pickup', 's09_destination_search',
+          's11_route_preview', 's13_fare_estimate', 's14_finding_driver',
+          's20_trip_completed', 's21_confirm_payment', 's22_rating', 's23_receipt',
+          's23_ride_history', 's24_ride_details', 's25_saved_places', 's26_payment_methods',
+          's27_add_card', 's28_wallet', 's30_edit_profile', 's33_notifications',
+          's34_help', 's35_settings',
+        ];
+        if (darkHeaderScreens.includes(currentMobileScreen)) {
           StatusBar.setStyle({ style: Style.Dark }).catch(() => { });
-          StatusBar.setBackgroundColor({ color: '#1E1236' }).catch(() => { });
+          StatusBar.setBackgroundColor({ color: currentMobileScreen === 's01_splash' || currentMobileScreen === 's02_onboarding' ? '#1E1236' : '#5427A8' }).catch(() => { });
         } else {
           StatusBar.setStyle({ style: Style.Light }).catch(() => { });
           StatusBar.setBackgroundColor({ color: '#FFFFFF' }).catch(() => { });
@@ -440,6 +705,93 @@ export default function App() {
           >
             <div style={{ fontSize: '12.5px', fontWeight: 900, color: '#FFD83B' }}>{pushBanner.title}</div>
             <div style={{ fontSize: '12px', opacity: 0.92, marginTop: '2px' }}>{pushBanner.body}</div>
+          </div>
+        )}
+        {(!isOnline || offlineRecovery) && (
+          <div
+            role="alert"
+            style={{
+              position: 'relative',
+              zIndex: 9998,
+              backgroundColor: '#991B1B',
+              color: '#FFFFFF',
+              padding: 'calc(6px + env(safe-area-inset-top, 0px)) 14px 8px',
+              fontSize: '12px',
+              fontWeight: 800,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              borderBottom: '2px solid #F5C400',
+            }}
+          >
+            <span style={{ flex: 1 }}>
+              {offlineRecovery
+                ? `Offline — Last synced trip ${offlineRecovery.rideId} (${String(offlineRecovery.status).replace(/_/g, ' ')}).`
+                : 'You are offline — Internet connection lost. Active trip state will sync automatically when online.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => syncActiveRide()}
+              style={{
+                minHeight: '36px',
+                padding: '4px 10px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: '#F5C400',
+                color: '#24153F',
+                fontWeight: 900,
+                fontSize: '11px',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              Retry Sync
+            </button>
+          </div>
+        )}
+        {activeTripBackPrompt && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 9999,
+              backgroundColor: 'rgba(18, 9, 42, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+          >
+            <div style={{ width: '100%', maxWidth: '340px', backgroundColor: '#FFFFFF', borderRadius: '20px', padding: '20px', boxShadow: '0 18px 40px rgba(0,0,0,0.35)' }}>
+              <div style={{ fontSize: '17px', fontWeight: 900, color: '#24153F', marginBottom: '6px' }}>
+                Ride in Progress
+              </div>
+              <div style={{ fontSize: '13px', color: '#4B5563', lineHeight: 1.45, marginBottom: '16px' }}>
+                Your active trip stays live and will NOT be cancelled if you leave this screen.
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setActiveTripBackPrompt(false)}
+                  style={{ width: '100%', minHeight: '48px', borderRadius: '12px', border: 'none', backgroundColor: '#5427A8', color: '#FFFFFF', fontWeight: 800, fontSize: '14px', cursor: 'pointer' }}
+                >
+                  Stay on Trip Screen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTripBackPrompt(false);
+                    handleNavigate('s07_home');
+                  }}
+                  style={{ width: '100%', minHeight: '48px', borderRadius: '12px', border: '1.5px solid #D8CDF3', backgroundColor: '#F8F6FD', color: '#24153F', fontWeight: 800, fontSize: '13px', cursor: 'pointer' }}
+                >
+                  Go to Home (Keep Ride Active)
+                </button>
+              </div>
+            </div>
           </div>
         )}
         <ErrorBoundary onReset={() => handleNavigate('s07_home')}>

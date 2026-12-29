@@ -24,6 +24,38 @@ allprojects {
     }
 }
 
+subprojects { project ->
+    project.afterEvaluate {
+        if (project.hasProperty('android') && project.android.hasProperty('compileOptions')) {
+            project.android.compileOptions {
+                sourceCompatibility JavaVersion.VERSION_17
+                targetCompatibility JavaVersion.VERSION_17
+            }
+        }
+        def javaExt = project.extensions.findByName('java')
+        if (javaExt != null && javaExt.toolchain != null) {
+            javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+        }
+        project.tasks.matching { it.hasProperty('javaCompiler') }.configureEach { task ->
+            try {
+                task.javaCompiler.set(project.javaToolchains.compilerFor {
+                    languageVersion = JavaLanguageVersion.of(17)
+                })
+            } catch (Exception ignored) { }
+        }
+        project.tasks.matching { it.class.name.contains('KotlinCompile') }.configureEach { task ->
+            try {
+                task.kotlinJavaToolchain.toolchain.use(
+                    project.javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+                )
+            } catch (Exception ignored) { }
+            try {
+                task.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            } catch (Exception ignored) { }
+        }
+    }
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }

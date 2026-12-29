@@ -29,6 +29,13 @@ public class MainActivity extends BridgeActivity {
         // Capacitor SystemBars already handles systemBars + IME padding on decorView once;
         // never attach a second IME padding listener to android.R.id.content.
         decorView.post(() -> {
+            window.setStatusBarColor(COLOR_STATUS_PURPLE);
+            window.setNavigationBarColor(COLOR_CANVAS_WHITE);
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(false);
+                controller.setAppearanceLightNavigationBars(true);
+            }
             Drawable bandDrawable = new Drawable() {
                 private final Paint paint = new Paint();
 

@@ -50,12 +50,179 @@ export let GLOBAL_FIREBASE_CONFIRMATION = null;
 export let GLOBAL_LATEST_OTP = '';
 export let GLOBAL_ACTIVE_RIDE = null;
 export let GLOBAL_ACTIVE_DRIVER = null;
+export let GLOBAL_ACTIVE_RIDE_NOTICE = null;
 let GLOBAL_MANUAL_PICKUP_LOCKED = false;
+
+export function persistLastReceipt(receipt) {
+  if (!receipt) return;
+  GLOBAL_LAST_RECEIPT = receipt;
+  try {
+    const str = JSON.stringify(receipt);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('fg_last_receipt', str);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_last_receipt', str);
+  } catch (e) { }
+}
+
+export function persistBookingDraft(extra = {}) {
+  try {
+    const draft = {
+      pickup: extra.pickup !== undefined ? extra.pickup : GLOBAL_PICKUP_LOCATION,
+      pickupCoords: extra.pickupCoords !== undefined ? extra.pickupCoords : GLOBAL_PICKUP_COORDS,
+      destination: extra.destination !== undefined ? extra.destination : GLOBAL_DESTINATION_LOCATION,
+      destinationCoords: extra.destinationCoords !== undefined ? extra.destinationCoords : GLOBAL_DESTINATION_COORDS,
+      routeMeta: extra.routeMeta !== undefined ? extra.routeMeta : GLOBAL_ROUTE_META,
+      bargainFare: extra.bargainFare !== undefined ? extra.bargainFare : GLOBAL_BARGAIN_FARE,
+      selectedPayment: extra.selectedPayment !== undefined ? extra.selectedPayment : GLOBAL_SELECTED_PAYMENT,
+      savedAt: Date.now(),
+    };
+    const str = JSON.stringify(draft);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('fg_booking_draft', str);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_booking_draft', str);
+  } catch (e) { }
+}
+
+function hydrateBookingDraft() {
+  try {
+    const raw =
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_booking_draft')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('fg_booking_draft'));
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && typeof d === 'object') {
+        if (d.pickup) GLOBAL_PICKUP_LOCATION = d.pickup;
+        if (Array.isArray(d.pickupCoords) && d.pickupCoords.length === 2) GLOBAL_PICKUP_COORDS = d.pickupCoords;
+        if (d.destination) GLOBAL_DESTINATION_LOCATION = d.destination;
+        if (Array.isArray(d.destinationCoords) && d.destinationCoords.length === 2) GLOBAL_DESTINATION_COORDS = d.destinationCoords;
+        if (d.routeMeta && d.routeMeta.distanceKm) GLOBAL_ROUTE_META = d.routeMeta;
+        if (Number.isFinite(Number(d.bargainFare)) && Number(d.bargainFare) > 0) GLOBAL_BARGAIN_FARE = Number(d.bargainFare);
+        if (d.selectedPayment) GLOBAL_SELECTED_PAYMENT = d.selectedPayment;
+      }
+    }
+    const rawRec =
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_last_receipt')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('fg_last_receipt'));
+    if (rawRec) {
+      const r = JSON.parse(rawRec);
+      if (r && r.rideId) GLOBAL_LAST_RECEIPT = r;
+    }
+  } catch (e) { }
+}
+hydrateBookingDraft();
+
+export function clearActiveRideNotice() {
+  GLOBAL_ACTIVE_RIDE_NOTICE = null;
+}
+
+export function setDriverCancelledNotice(message) {
+  GLOBAL_ACTIVE_RIDE_NOTICE = {
+    type: 'driver_cancelled',
+    message: message || 'Driver cancelled the ride. Please request another nearby cab.',
+    at: Date.now(),
+  };
+}
 
 export function setGlobalDestinationCoords(coords) {
   if (Array.isArray(coords) && coords.length === 2) {
     GLOBAL_DESTINATION_COORDS = coords;
+    persistBookingDraft({ destinationCoords: coords });
   }
+}
+
+function persistCustomerRideSnapshot(ride) {
+  if (!ride || !ride.id) return;
+  GLOBAL_ACTIVE_RIDE = ride;
+  if (ride.driver) setGlobalActiveDriver(ride.driver);
+  try {
+    const str = JSON.stringify(ride);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('fg_active_ride', str);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_active_ride', str);
+  } catch (e) { }
+}
+
+export function getActiveRideSnapshot() {
+  if (GLOBAL_ACTIVE_RIDE && GLOBAL_ACTIVE_RIDE.id) return GLOBAL_ACTIVE_RIDE;
+  try {
+    const raw =
+      (typeof localStorage !== 'undefined' && localStorage.getItem('fg_active_ride')) ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_active_ride'));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.id) {
+        GLOBAL_ACTIVE_RIDE = parsed;
+        return parsed;
+      }
+    }
+  } catch (e) { }
+  return null;
+}
+
+export function restoreCustomerActiveRide(ride) {
+  if (!ride || !ride.id) return null;
+  GLOBAL_ACTIVE_RIDE = ride;
+  if (ride.pickup) GLOBAL_PICKUP_LOCATION = ride.pickup;
+  if (ride.destination) GLOBAL_DESTINATION_LOCATION = ride.destination;
+  if (ride.pickupCoords?.lat && ride.pickupCoords?.lng) {
+    GLOBAL_PICKUP_COORDS = [Number(ride.pickupCoords.lat), Number(ride.pickupCoords.lng)];
+  }
+  if (ride.destinationCoords?.lat && ride.destinationCoords?.lng) {
+    GLOBAL_DESTINATION_COORDS = [Number(ride.destinationCoords.lat), Number(ride.destinationCoords.lng)];
+  }
+  if (ride.distanceKm && ride.durationMin) {
+    setRouteEstimateMeta({
+      distanceKm: ride.distanceKm,
+      durationMin: ride.durationMin,
+      summary: ride.route?.summary || 'Confirmed Route',
+      provider: ride.route?.provider || 'route',
+    });
+  }
+  if (ride.fare) GLOBAL_BARGAIN_FARE = Number(ride.fare);
+  if (ride.driver) setGlobalActiveDriver(ride.driver);
+  try {
+    const str = JSON.stringify(ride);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('fg_active_ride', str);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_active_ride', str);
+  } catch (e) { }
+  socketService.subscribeToRide(ride.id);
+
+  const st = String(ride.status || '').toLowerCase();
+  if (st === 'finding_driver' || st === 'offered') return 's14_finding_driver';
+  if (st === 'driver_assigned' || st === 'accepted') return 's15_driver_assigned';
+  if (st === 'driver_arrived') return 's17_driver_arrived';
+  if (st === 'trip_started' || st === 'trip_in_progress' || st === 'in_progress') return 's19_trip_in_progress';
+  if (st === 'completed' && ride.paymentStatus !== 'Paid') return 's20_trip_completed';
+  if (st === 'completed' && ride.paymentStatus === 'Paid') {
+    const fareNum = Number(ride.fare || GLOBAL_BARGAIN_FARE || 0);
+    const tipNum = Number(ride.tipAmount || 0);
+    persistLastReceipt({
+      rideId: ride.id,
+      distanceKm: ride.distanceKm || GLOBAL_ROUTE_META?.distanceKm || 5,
+      durationMin: ride.durationMin || GLOBAL_ROUTE_META?.durationMin || 15,
+      fare: fareNum,
+      tipAmount: tipNum,
+      total: fareNum + tipNum,
+      platformFee: Number.isFinite(Number(ride.platformFee)) ? Number(ride.platformFee) : Number((fareNum * 0.10).toFixed(2)),
+      driverEarnings: Number.isFinite(Number(ride.driverEarnings)) ? Number(ride.driverEarnings) : Number(((fareNum * 0.90) + tipNum).toFixed(2)),
+      paymentMethod: ride.paymentMethod || 'UPI',
+      paymentStatus: 'Paid',
+      transactionId: ride.transactionId || '',
+    });
+    return 's23_receipt';
+  }
+  return null;
+}
+
+export function clearCustomerActiveRide() {
+  GLOBAL_ACTIVE_RIDE = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('fg_active_ride');
+      localStorage.removeItem('fg_booking_draft');
+    }
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('fg_active_ride');
+      sessionStorage.removeItem('fg_booking_draft');
+    }
+  } catch (e) { }
 }
 
 export function setRouteEstimateMeta(meta) {
@@ -69,6 +236,7 @@ export function setRouteEstimateMeta(meta) {
       summary: meta.summary || GLOBAL_ROUTE_META?.summary || 'Fastest Route',
       provider: meta.provider || 'route',
     };
+    persistBookingDraft({ routeMeta: GLOBAL_ROUTE_META });
   }
 }
 
@@ -145,7 +313,7 @@ export function setGlobalActiveDriver(driver) {
   };
   try {
     localStorage.setItem('fg_active_driver', JSON.stringify(GLOBAL_ACTIVE_DRIVER));
-  } catch (e) {}
+  } catch (e) { }
 }
 
 export function getActiveDriver() {
@@ -169,7 +337,7 @@ export function getActiveDriver() {
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('fg_active_driver') : null;
       if (raw) d = JSON.parse(raw);
-    } catch (e) {}
+    } catch (e) { }
   }
   if (!d) return fallback;
   return {
@@ -197,7 +365,7 @@ export function getStoredUser() {
         return { ...CURRENT_USER, ...parsed, walletBalance: fixedBalance };
       }
     }
-  } catch (e) {}
+  } catch (e) { }
   const phone = GLOBAL_USER_PHONE || '+91 ••••• •••••';
   const name = GLOBAL_USER_NAME || 'Customer';
   const greetingName = name.split(' ')[0] || 'Customer';
@@ -336,12 +504,16 @@ export function MobileBottomNav({ activeTab, onTabChange, onNavigate }) {
             <button
               key={tab.id}
               onClick={() => handleTabClick(tab)}
+              aria-label={tab.label}
               style={{
+                minWidth: '48px',
+                minHeight: '48px',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
+                justifyContent: 'center',
                 gap: '2px',
-                padding: '2px 14px',
+                padding: '4px 12px',
                 borderRadius: '16px',
                 border: 'none',
                 background: 'none',
@@ -417,7 +589,7 @@ export function Screen01Splash({ onNavigate }) {
   useEffect(() => {
     try {
       sounds.playStartup();
-    } catch (e) {}
+    } catch (e) { }
   }, []);
 
   return (
@@ -433,7 +605,12 @@ export function Screen01Splash({ onNavigate }) {
     >
       <FGDrivoIntroSplash
         onFinish={() => {
-          const hasAuth = typeof localStorage !== 'undefined' && (localStorage.getItem('fg_auth_token') || localStorage.getItem('fg_user'));
+          const hasAuth =
+            typeof window !== 'undefined' &&
+            Boolean(
+              (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fg_auth_token')) ||
+              (typeof localStorage !== 'undefined' && localStorage.getItem('fg_auth_token'))
+            );
           const target = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('fg_target_screen') : null;
           if (target && target !== 's01_splash') {
             sessionStorage.removeItem('fg_target_screen');
@@ -441,14 +618,14 @@ export function Screen01Splash({ onNavigate }) {
             return;
           }
           const savedScreen = typeof localStorage !== 'undefined' ? localStorage.getItem('fg_active_screen') : null;
-          if (savedScreen && savedScreen !== 's01_splash' && savedScreen !== 's02_onboarding') {
+          if (hasAuth && savedScreen && savedScreen !== 's01_splash' && savedScreen !== 's02_onboarding') {
             onNavigate(savedScreen);
           } else {
             onNavigate(hasAuth ? 's07_home' : 's02_onboarding');
           }
         }}
         autoTransition={true}
-        durationMs={3000}
+        durationMs={250}
       />
     </div>
   );
@@ -525,7 +702,7 @@ export function Screen03Login({ onNavigate }) {
       const cleaned = next.trim().replace(/\/+$/, '');
       try {
         localStorage.setItem('fg_backend_url', cleaned);
-      } catch (e) {}
+      } catch (e) { }
       setServerBaseLabel(cleaned);
     }
   };
@@ -564,7 +741,7 @@ export function Screen03Login({ onNavigate }) {
         try {
           if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_auth_token', socialRes.token);
           localStorage.setItem('fg_auth_token', socialRes.token);
-        } catch (e) {}
+        } catch (e) { }
         setSocialBtnLoading(null);
         onNavigate('s07_home');
         return;
@@ -1856,8 +2033,8 @@ export function Screen04OTP({ onNavigate }) {
   const maskedPhone = isEmailMode
     ? GLOBAL_USER_EMAIL
     : !currentPhone
-    ? '+91 ••••• •••••'
-    : currentPhone.replace(/(\d{2})\d{4}(\d{4})/, '$1••••$2');
+      ? '+91 ••••• •••••'
+      : currentPhone.replace(/(\d{2})\d{4}(\d{4})/, '$1••••$2');
   const [otpCode, setOtpCode] = useState('');
   const [demoOtpHint, setDemoOtpHint] = useState(() => GLOBAL_LATEST_OTP || '');
   const [isInputFocused, setIsInputFocused] = useState(true);
@@ -1908,7 +2085,7 @@ export function Screen04OTP({ onNavigate }) {
           if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('fg_auth_token', token);
           if (typeof localStorage !== 'undefined') localStorage.setItem('fg_auth_token', token);
         }
-      } catch (e) {}
+      } catch (e) { }
       onNavigate('s05_location_permission');
     };
 
@@ -2036,10 +2213,10 @@ export function Screen04OTP({ onNavigate }) {
                     border: hasError
                       ? '2px solid #EF4444'
                       : isCurrent
-                      ? '2.5px solid #5427A8'
-                      : digit
-                      ? '2px solid #7C3AED'
-                      : '1.5px solid #CBD5E1',
+                        ? '2.5px solid #5427A8'
+                        : digit
+                          ? '2px solid #7C3AED'
+                          : '1.5px solid #CBD5E1',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -2172,7 +2349,7 @@ export function Screen04OTP({ onNavigate }) {
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px' }}>
           <span style={{ fontSize: '13px', color: '#6B5B7D' }}>
-            Resend code in {countdown > 0 ? `00:${countdown < 10 ? '0' : ''}${countdown}` : 'Ready'}
+            {countdown > 0 ? `Resend code in 00:${countdown < 10 ? '0' : ''}${countdown}` : 'Ready to resend code'}
           </span>
           <button
             disabled={countdown > 0}
@@ -2211,14 +2388,16 @@ export function Screen04OTP({ onNavigate }) {
         </button>
       </div>
 
-      <div style={{ textAlign: 'center' }}>
-        <button
-          onClick={() => setHasError(!hasError)}
-          style={{ fontSize: '11px', color: '#8A7A9E' }}
-        >
-          (Toggle simulated error state)
-        </button>
-      </div>
+      {import.meta.env?.DEV && (
+        <div style={{ textAlign: 'center' }}>
+          <button
+            onClick={() => setHasError(!hasError)}
+            style={{ fontSize: '11px', color: '#8A7A9E' }}
+          >
+            (Toggle simulated error state)
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -2407,7 +2586,7 @@ export function VoiceSearchModal({ isOpen, onClose, onSelectDestination }) {
   useEffect(() => {
     if (!isOpen) {
       if (recognitionRef.current) {
-        try { recognitionRef.current.abort(); } catch (e) {}
+        try { recognitionRef.current.abort(); } catch (e) { }
       }
       setIsListening(false);
       setTranscript('');
@@ -2479,7 +2658,7 @@ export function VoiceSearchModal({ isOpen, onClose, onSelectDestination }) {
 
     return () => {
       if (recognitionRef.current) {
-        try { recognitionRef.current.abort(); } catch (e) {}
+        try { recognitionRef.current.abort(); } catch (e) { }
       }
     };
   }, [isOpen]);
@@ -2595,10 +2774,10 @@ export function VoiceSearchModal({ isOpen, onClose, onSelectDestination }) {
           <button
             onClick={() => {
               if (isListening && recognitionRef.current) {
-                try { recognitionRef.current.stop(); } catch (e) {}
+                try { recognitionRef.current.stop(); } catch (e) { }
                 setIsListening(false);
               } else if (recognitionRef.current) {
-                try { recognitionRef.current.start(); } catch (e) {}
+                try { recognitionRef.current.start(); } catch (e) { }
               }
             }}
             style={{
@@ -2713,11 +2892,13 @@ export function Screen07Home({ onNavigate }) {
   const [settings] = useAppSettings();
   const [searchValue, setSearchValue] = useState('');
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
+  const [homeRouteMeta, setHomeRouteMeta] = useState(null);
   const [gpsState, setGpsState] = useState(() => ({
     address: GLOBAL_PICKUP_LOCATION,
     coords: GLOBAL_PICKUP_COORDS,
     meta: GLOBAL_GPS_META,
   }));
+  const [rideNotice, setRideNotice] = useState(() => GLOBAL_ACTIVE_RIDE_NOTICE);
 
   useEffect(() => {
     const syncFromGlobals = () => {
@@ -2743,7 +2924,7 @@ export function Screen07Home({ onNavigate }) {
             });
           }
         });
-      }).catch(() => {});
+      }).catch(() => { });
     }
     return () => window.removeEventListener('fg:gps-updated', syncFromGlobals);
   }, []);
@@ -2771,12 +2952,15 @@ export function Screen07Home({ onNavigate }) {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: 'max(14px, calc(env(safe-area-inset-top, 0px) + 8px)) 14px 8px',
-          gap: '8px',
+          width: '100%',
+          padding: 'max(14px, calc(env(safe-area-inset-top, 0px) + 8px)) 8px 8px',
+          gap: '5px',
           backgroundColor: '#F4F7FC',
           position: 'sticky',
           top: 0,
           zIndex: 30,
+          maxWidth: '100%',
+          boxSizing: 'border-box',
         }}
       >
         {/* Left: FG DRIVO brand pill */}
@@ -2784,16 +2968,17 @@ export function Screen07Home({ onNavigate }) {
           onClick={() => onNavigate('s01_splash')}
           style={{
             backgroundColor: '#FFFFFF',
-            borderRadius: '14px',
-            padding: '4px 10px',
+            borderRadius: '10px',
+            padding: '3px 6px',
             boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
             border: '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
+            flexShrink: 0,
             cursor: 'pointer',
           }}
         >
-          <img src="/fg-drivo-logo.png" alt="FG DRIVO" style={{ height: '26px', width: 'auto' }} />
+          <img src="/fg-drivo-logo.png" alt="FG DRIVO" style={{ height: '19px', width: 'auto', display: 'block' }} />
         </div>
 
         {/* Center: Pickup Point Search Pill */}
@@ -2801,46 +2986,50 @@ export function Screen07Home({ onNavigate }) {
           onClick={() => onNavigate('s08_pickup')}
           title="Search Pickup Point"
           style={{
-            flex: 1,
-            maxWidth: '210px',
+            flex: '1 1 0',
+            minWidth: 0,
+            overflow: 'hidden',
+            maxWidth: '200px',
             backgroundColor: '#FFFFFF',
             borderRadius: '20px',
-            padding: '6px 12px',
+            padding: '5px 8px',
             border: '1.5px solid #DBEAFE',
             boxShadow: '0 2px 8px rgba(37, 99, 235, 0.08)',
             display: 'flex',
             alignItems: 'center',
-            gap: '6px',
+            gap: '4px',
             cursor: 'pointer',
             transition: 'all 0.15s ease',
           }}
         >
-          <MapPin size={15} color="#2563EB" style={{ flexShrink: 0 }} />
+          <MapPin size={14} color="#2563EB" style={{ flexShrink: 0 }} />
           <span
             style={{
-              fontSize: '11.5px',
+              fontSize: '11px',
               fontWeight: 700,
               color: '#1E293B',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
+              minWidth: 0,
               flex: 1,
             }}
           >
             {homePickupName || 'Detecting GPS...'}
           </span>
-          <ChevronDown size={14} color="#64748B" style={{ marginLeft: 'auto', flexShrink: 0 }} />
+          <ChevronDown size={13} color="#64748B" style={{ marginLeft: 'auto', flexShrink: 0 }} />
         </div>
 
         {/* Right: Notifications & Settings buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
           {/* Notifications & Settings buttons */}
           <button
             onClick={() => onNavigate('s33_notifications')}
             aria-label="Open notifications"
             style={{
-              width: '40px',
-              height: '40px',
+              width: '48px',
+              height: '48px',
+              flexShrink: 0,
               borderRadius: '50%',
               backgroundColor: '#FFFFFF',
               border: '1px solid #E2E8F0',
@@ -2853,12 +3042,12 @@ export function Screen07Home({ onNavigate }) {
               cursor: 'pointer',
             }}
           >
-            <Bell size={17} />
+            <Bell size={18} />
             <span
               style={{
                 position: 'absolute',
-                top: '7px',
-                right: '7px',
+                top: '10px',
+                right: '10px',
                 width: '7px',
                 height: '7px',
                 borderRadius: '50%',
@@ -2872,8 +3061,9 @@ export function Screen07Home({ onNavigate }) {
             onClick={() => onNavigate('s35_settings')}
             aria-label="Open settings"
             style={{
-              width: '40px',
-              height: '40px',
+              width: '48px',
+              height: '48px',
+              flexShrink: 0,
               borderRadius: '50%',
               backgroundColor: '#FFFFFF',
               border: '1px solid #E2E8F0',
@@ -2885,10 +3075,55 @@ export function Screen07Home({ onNavigate }) {
               cursor: 'pointer',
             }}
           >
-            <SlidersHorizontal size={17} />
+            <SlidersHorizontal size={18} />
           </button>
         </div>
       </div>
+
+      {rideNotice && (
+        <div
+          role="alert"
+          style={{
+            margin: '0 14px 8px',
+            padding: '10px 12px',
+            borderRadius: '12px',
+            backgroundColor: '#FEF2F2',
+            border: '1px solid #FCA5A5',
+            color: '#991B1B',
+            fontSize: '12px',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+          }}
+        >
+          <span>{rideNotice.message}</span>
+          <button
+            type="button"
+            aria-label="Dismiss ride alert"
+            onClick={() => {
+              clearActiveRideNotice();
+              setRideNotice(null);
+            }}
+            style={{
+              minWidth: '48px',
+              minHeight: '48px',
+              padding: '0 10px',
+              backgroundColor: '#FFFFFF',
+              color: '#991B1B',
+              border: '1px solid #FECACA',
+              borderRadius: '10px',
+              fontWeight: 800,
+              fontSize: '11.5px',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {isApproxLocation && (
         <div
@@ -2953,7 +3188,7 @@ export function Screen07Home({ onNavigate }) {
           </div>
 
           <div>
-            <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 500 }}>Good evening,</div>
+            <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 500 }}>{tr('Good evening,', settings.language)}</div>
             <div
               style={{
                 fontSize: '17px',
@@ -2969,7 +3204,7 @@ export function Screen07Home({ onNavigate }) {
               <span>👋</span>
             </div>
             <div style={{ fontSize: '10.5px', color: '#64748B', fontWeight: 500, marginTop: '2px' }}>
-              Where would you like to go today?
+              {tr('Where would you like to go today?', settings.language)}
             </div>
           </div>
         </div>
@@ -3036,127 +3271,157 @@ export function Screen07Home({ onNavigate }) {
       </div>
 
       {/* ----------------- 3. FLOATING INTERACTIVE MAP CARD ----------------- */}
-      <div
-        style={{
-          margin: '0 14px 10px',
-          height: '285px',
-          borderRadius: '22px',
-          border: '1.5px solid #E2E8F0',
-          boxShadow: '0 4px 16px rgba(0, 0, 0, 0.06)',
-          position: 'relative',
-          overflow: 'hidden',
-          backgroundColor: '#EAF1F8',
-        }}
-      >
-        {/* Real Interactive Map Canvas (Google Maps / OpenStreetMap / Vector Mode) */}
-        <MapCanvas
-          pickup={{ name: homePickupName || (isApproxLocation ? 'Approximate Zone' : 'Current GPS Location'), lat: homePickupCoords[0], lng: homePickupCoords[1], x: 38, y: 70 }}
-          destination={{ name: GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand', lat: GLOBAL_DESTINATION_COORDS ? GLOBAL_DESTINATION_COORDS[0] : 10.3686, lng: GLOBAL_DESTINATION_COORDS ? GLOBAL_DESTINATION_COORDS[1] : 77.9745, x: 72, y: 32 }}
-          tripState="idle"
-          showRoute={true}
-          interactive={true}
-          compact={true}
-          onRouteMeta={(meta) => setRouteEstimateMeta(meta)}
-          height="100%"
-          onMapClick={() => onNavigate('s09_destination_search')}
-        />
-
-        {/* Floating Destination Badge (Top Left of Map) */}
-        <div
-          onClick={() => onNavigate('s10_choose_ride')}
-          style={{
-            position: 'absolute',
-            top: '10px',
-            left: '10px',
-            zIndex: 450,
-            backgroundColor: '#FFFFFF',
-            borderRadius: '14px',
-            padding: '5px 8px',
-            border: '1px solid #E2E8F0',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            maxWidth: '150px',
-            cursor: 'pointer',
-          }}
-        >
+      {(() => {
+        const homeDestName = GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand';
+        const homeDestCoords = GLOBAL_DESTINATION_COORDS || [10.3686, 77.9745];
+        const homeDistEst = homeRouteMeta?.distanceKm || computeRoadEstimate(homePickupCoords, homeDestCoords).distanceKm;
+        const openHomeDestination = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          if (!GLOBAL_DESTINATION_LOCATION) {
+            setGlobalDestination('Dindigul Bus Stand');
+            setGlobalDestinationCoords([10.3686, 77.9745]);
+          }
+          onNavigate('s10_choose_ride');
+        };
+        return (
           <div
             style={{
-              width: '26px',
-              height: '26px',
-              borderRadius: '7px',
-              backgroundColor: '#EEF2FF',
-              color: '#4F46E5',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
+              margin: '0 14px 10px',
+              height: '285px',
+              borderRadius: '22px',
+              border: '1.5px solid #E2E8F0',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.06)',
+              position: 'relative',
+              overflow: 'hidden',
+              backgroundColor: '#EAF1F8',
             }}
           >
-            <Bus size={15} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '2px', whiteSpace: 'nowrap' }}>
-              <span>{GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand'}</span>
+            {/* Real Interactive Map Canvas (Google Maps / OpenStreetMap / Vector Mode) */}
+            <MapCanvas
+              pickup={{ name: homePickupName || (isApproxLocation ? 'Approximate Zone' : 'Current GPS Location'), lat: homePickupCoords[0], lng: homePickupCoords[1], x: 38, y: 70 }}
+              destination={{ name: homeDestName, lat: homeDestCoords[0], lng: homeDestCoords[1], x: 72, y: 32 }}
+              tripState="idle"
+              showRoute={true}
+              interactive={true}
+              compact={true}
+              onRouteMeta={(meta) => {
+                setRouteEstimateMeta(meta);
+                setHomeRouteMeta(meta);
+              }}
+              height="100%"
+              onMapClick={() => onNavigate('s09_destination_search')}
+            />
+
+            {/* Floating Destination Badge (Top Left of Map) */}
+            <button
+              type="button"
+              aria-label={`Choose ride to ${homeDestName}`}
+              onClick={openHomeDestination}
+              style={{
+                position: 'absolute',
+                top: '10px',
+                left: '10px',
+                zIndex: 450,
+                backgroundColor: '#FFFFFF',
+                borderRadius: '14px',
+                padding: '5px 8px',
+                border: '1px solid #E2E8F0',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                maxWidth: '170px',
+                minHeight: '48px',
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <div
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '7px',
+                  backgroundColor: '#EEF2FF',
+                  color: '#4F46E5',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Bus size={15} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{homeDestName}</span>
+                  <ChevronRight size={12} color="#94A3B8" style={{ flexShrink: 0 }} />
+                </div>
+                <div style={{ fontSize: '8.5px', color: '#64748B', fontWeight: 500 }}>Quick Route</div>
+              </div>
+            </button>
+
+            {/* Floating Compass / Pickup Button (Bottom Left of Map) */}
+            <button
+              type="button"
+              aria-label="Set pickup location"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('s08_pickup');
+              }}
+              title="Set Pickup Location"
+              style={{
+                position: 'absolute',
+                bottom: '10px',
+                left: '10px',
+                zIndex: 450,
+                width: '48px',
+                height: '48px',
+                borderRadius: '50%',
+                backgroundColor: '#FFFFFF',
+                border: '1px solid #E2E8F0',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#4F46E5',
+                cursor: 'pointer',
+              }}
+            >
+              <Navigation size={17} fill="#4F46E5" />
+            </button>
+
+            {/* Floating Distance / ETA Badge (Bottom Right of Map) */}
+            <button
+              type="button"
+              aria-label={`View ride options (${homeDistEst} km away)`}
+              onClick={openHomeDestination}
+              style={{
+                position: 'absolute',
+                bottom: '10px',
+                right: '10px',
+                zIndex: 450,
+                backgroundColor: '#FFFFFF',
+                borderRadius: '20px',
+                padding: '6px 12px',
+                minHeight: '48px',
+                border: '1px solid #E2E8F0',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                cursor: 'pointer',
+              }}
+            >
+              <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#10B981', flexShrink: 0 }} />
+              <div>
+                <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0F172A' }}>~ {Number(homeDistEst).toFixed(1)} km </span>
+                <span style={{ fontSize: '9px', color: '#64748B' }}>{tr('away from you', settings.language)}</span>
+              </div>
               <ChevronRight size={12} color="#94A3B8" />
-            </div>
-            <div style={{ fontSize: '8.5px', color: '#64748B', fontWeight: 500 }}>Stand</div>
+            </button>
           </div>
-        </div>
-
-        {/* Floating Compass Button (Bottom Left of Map) */}
-        <button
-          onClick={() => onNavigate('s08_pickup')}
-          title="Set Pickup Location"
-          style={{
-            position: 'absolute',
-            bottom: '10px',
-            left: '10px',
-            zIndex: 450,
-            width: '34px',
-            height: '34px',
-            borderRadius: '50%',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid #E2E8F0',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#4F46E5',
-            cursor: 'pointer',
-          }}
-        >
-          <Navigation size={17} fill="#4F46E5" />
-        </button>
-
-        {/* Floating Distance / ETA Badge (Bottom Right of Map) */}
-        <div
-          onClick={() => onNavigate('s10_choose_ride')}
-          style={{
-            position: 'absolute',
-            bottom: '10px',
-            right: '10px',
-            zIndex: 450,
-            backgroundColor: '#FFFFFF',
-            borderRadius: '20px',
-            padding: '5px 10px',
-            border: '1px solid #E2E8F0',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            cursor: 'pointer',
-          }}
-        >
-          <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#10B981', flexShrink: 0 }} />
-          <div>
-            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0F172A' }}>~ 2.4 km </span>
-            <span style={{ fontSize: '9px', color: '#64748B' }}>away from you</span>
-          </div>
-          <ChevronRight size={12} color="#94A3B8" />
-        </div>
-      </div>
+        );
+      })()}
 
       {/* ----------------- 4. BOTTOM WHERE DO YOU WANT TO GO SHEET ----------------- */}
       <div
@@ -3188,13 +3453,13 @@ export function Screen07Home({ onNavigate }) {
         <div
           onClick={() => onNavigate('s09_destination_search')}
           style={{
-            height: '46px',
+            minHeight: '52px',
             backgroundColor: '#F8FAFC',
             border: '1.5px solid #E2E8F0',
             borderRadius: '14px',
             display: 'flex',
             alignItems: 'center',
-            padding: '0 14px',
+            padding: '2px 6px 2px 14px',
             gap: '10px',
             marginBottom: '12px',
             cursor: 'pointer',
@@ -3206,6 +3471,7 @@ export function Screen07Home({ onNavigate }) {
           </span>
           <button
             type="button"
+            aria-label="Search destination by voice"
             onClick={(e) => {
               e.stopPropagation();
               setIsVoiceOpen(true);
@@ -3219,15 +3485,16 @@ export function Screen07Home({ onNavigate }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: '32px',
-              height: '32px',
+              width: '48px',
+              height: '48px',
               borderRadius: '50%',
               padding: 0,
               boxShadow: '0 2px 6px rgba(79, 70, 229, 0.15)',
               transition: 'transform 0.15s ease',
+              flexShrink: 0,
             }}
           >
-            <Mic size={17} />
+            <Mic size={18} />
           </button>
         </div>
 
@@ -3481,16 +3748,16 @@ export function Screen08Pickup({ onNavigate }) {
         .then((data) => {
           if (!cancelled && Array.isArray(data?.places)) setRemoteSpots(data.places);
         })
-        .catch(() => {});
+        .catch(() => { });
     }, 280);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [searchQuery]);
 
   const filteredSpots = searchQuery.trim()
     ? popularPickupSpots.filter(
-        s => s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-             s.area.toLowerCase().includes(searchQuery.toLowerCase())
-      )
+      s => s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        s.area.toLowerCase().includes(searchQuery.toLowerCase())
+    )
     : popularPickupSpots;
 
   const [isLocating, setIsLocating] = useState(false);
@@ -3856,8 +4123,8 @@ export function Screen08Pickup({ onNavigate }) {
                 <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
                   {pickup || 'Select Pickup Location'}
                 </div>
-                <div style={{ fontSize: '11px', color: gpsStatusMsg ? '#B45309' : '#6B5B7D' }}>
-                  {gpsStatusMsg || (GLOBAL_MANUAL_PICKUP_LOCKED ? 'Manual pickup selected' : 'Live GPS lock active')}
+                <div style={{ fontSize: '11px', color: gpsStatusMsg || GLOBAL_GPS_META?.isFallback ? '#B45309' : '#6B5B7D' }}>
+                  {gpsStatusMsg || (GLOBAL_MANUAL_PICKUP_LOCKED ? 'Manual pickup selected' : (GLOBAL_GPS_META?.isFallback ? (GLOBAL_GPS_META?.reason || 'GPS unavailable — enable location or select manually') : 'Live GPS lock active'))}
                 </div>
               </div>
               <button
@@ -3946,7 +4213,7 @@ export function Screen09DestinationSearch({ onNavigate }) {
             setSearchResults(data.places);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }, 300);
     return () => {
       cancelled = true;
@@ -4147,6 +4414,7 @@ export function Screen09DestinationSearch({ onNavigate }) {
 
 // Screen 10 — Choose a Ride
 export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVehicle }) {
+  const [settings] = useAppSettings();
   const currentSelected = selectedVehicle || 'sedan';
   const [routeMetrics, setRouteMetrics] = useState(() => getCurrentRouteMetrics());
 
@@ -4166,7 +4434,7 @@ export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVeh
         setRouteEstimateMeta(meta);
         setRouteMetrics(getCurrentRouteMetrics());
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { cancelled = true; };
   }, []);
 
@@ -4187,16 +4455,17 @@ export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVeh
         />
         <button
           onClick={() => onNavigate('s09_destination_search')}
-          style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '16px', zIndex: 460, width: '38px', height: '38px', borderRadius: '11px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.35)' }}
+          aria-label="Back to destination search"
+          style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '16px', zIndex: 460, width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.35)', border: 'none', cursor: 'pointer' }}
         >
-          <ArrowLeft size={18} />
+          <ArrowLeft size={20} />
         </button>
       </div>
 
       {/* Vehicle Options Sheet (White 30% Canvas) */}
       <div style={{ flex: 1, backgroundColor: '#FFFFFF', borderTopLeftRadius: '24px', borderTopRightRadius: '24px', marginTop: '-16px', padding: '16px 16px 20px', display: 'flex', flexDirection: 'column', zIndex: 10, borderTop: '1.5px solid #E5DFF0', boxShadow: '0 -8px 24px rgba(36,21,63,0.12)' }}>
         <div style={{ width: '36px', height: '4px', backgroundColor: '#D8CDF3', borderRadius: '4px', margin: '0 auto 14px' }} />
-        <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#24153F', marginBottom: '12px' }}>Recommended Rides</h2>
+        <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#24153F', marginBottom: '12px' }}>{tr('Recommended Rides', settings.language)}</h2>
 
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {VEHICLE_CATEGORIES.map((v) => {
@@ -4273,7 +4542,7 @@ export function Screen10ChooseRide({ onNavigate, selectedVehicle, setSelectedVeh
             onClick={() => onNavigate('s11_route_preview')}
             style={{ width: '100%', height: '52px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)' }}
           >
-            Continue with {VEHICLE_CATEGORIES.find(c => c.id === currentSelected)?.name || 'Sedan'}
+            {tr('Continue with', settings.language)} {VEHICLE_CATEGORIES.find(c => c.id === currentSelected)?.name || 'Sedan'}
           </button>
         </div>
       </div>
@@ -4453,9 +4722,10 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
               <button
                 onClick={() => handleFareChange(fare - 10)}
                 disabled={fare <= minFare}
+                aria-label="Decrease offered fare"
                 style={{
-                  width: '42px',
-                  height: '42px',
+                  width: '48px',
+                  height: '48px',
                   borderRadius: '12px',
                   backgroundColor: fare <= minFare ? '#EDE8F5' : '#5427A8',
                   color: fare <= minFare ? '#A396BC' : '#FFFFFF',
@@ -4466,6 +4736,7 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
                   fontSize: '18px',
                   boxShadow: fare <= minFare ? 'none' : '0 2px 8px rgba(84,39,168,0.25)',
                   cursor: fare <= minFare ? 'not-allowed' : 'pointer',
+                  border: 'none',
                 }}
               >
                 <Minus size={18} strokeWidth={3} />
@@ -4473,22 +4744,23 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
 
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: '10px', fontWeight: 800, color: '#5427A8', letterSpacing: '0.8px' }}>
-                  YOUR OFFERED FARE
+                  {tr('YOUR OFFERED FARE')}
                 </div>
                 <div style={{ fontSize: '34px', fontWeight: 900, color: '#24153F', lineHeight: 1.1 }}>
                   ₹{fare}
                 </div>
                 <div style={{ fontSize: '11px', color: '#6B5B7D', fontWeight: 600 }}>
-                  Recommended: ₹{recommendedFare}
+                  {tr('Recommended')}: ₹{recommendedFare}
                 </div>
               </div>
 
               <button
                 onClick={() => handleFareChange(fare + 10)}
                 disabled={fare >= maxFare}
+                aria-label="Increase offered fare"
                 style={{
-                  width: '42px',
-                  height: '42px',
+                  width: '48px',
+                  height: '48px',
                   borderRadius: '12px',
                   backgroundColor: fare >= maxFare ? '#EDE8F5' : '#F5C400',
                   color: '#24153F',
@@ -4499,6 +4771,7 @@ export function Screen11RoutePreview({ onNavigate, selectedVehicle = 'sedan' }) 
                   fontSize: '18px',
                   boxShadow: fare >= maxFare ? 'none' : '0 2px 8px rgba(245,196,0,0.35)',
                   cursor: fare >= maxFare ? 'not-allowed' : 'pointer',
+                  border: 'none',
                 }}
               >
                 <Plus size={18} strokeWidth={3} />
@@ -4662,9 +4935,19 @@ export function Screen12BookingConfirm({ onNavigate, selectedVehicle = 'sedan' }
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
       <div style={{ height: '220px', position: 'relative' }}>
-        <MapCanvas tripState="idle" showRoute={true} interactive={false} safeTop={true} />
+        <MapCanvas
+          tripState="idle"
+          showRoute={true}
+          interactive={false}
+          safeTop={true}
+          pickupCoords={GLOBAL_PICKUP_COORDS}
+          destinationCoords={GLOBAL_DESTINATION_COORDS || undefined}
+          pickupName={GLOBAL_PICKUP_LOCATION || 'Pickup'}
+          destName={GLOBAL_DESTINATION_LOCATION || 'Destination'}
+        />
         <button
           onClick={() => onNavigate('s11_route_preview')}
+          aria-label="Back to route preview"
           style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '16px', zIndex: 460, width: '38px', height: '38px', borderRadius: '11px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(84,39,168,0.35)' }}
         >
           <ArrowLeft size={18} />
@@ -4672,7 +4955,7 @@ export function Screen12BookingConfirm({ onNavigate, selectedVehicle = 'sedan' }
       </div>
 
       {/* Bottom Sheet Details (White 30% Canvas) */}
-      <div style={{ flex: 1, backgroundColor: '#FFFFFF', borderTopLeftRadius: '24px', borderTopRightRadius: '24px', marginTop: '-16px', padding: '18px 20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', zIndex: 10, borderTop: '1.5px solid #E5DFF0', boxShadow: '0 -8px 24px rgba(36,21,63,0.12)' }}>
+      <div style={{ flex: 1, backgroundColor: '#FFFFFF', borderTopLeftRadius: '24px', borderTopRightRadius: '24px', marginTop: '-16px', padding: '18px 20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', zIndex: 470, borderTop: '1.5px solid #E5DFF0', boxShadow: '0 -8px 24px rgba(36,21,63,0.12)' }}>
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
             <span style={{ fontSize: '18px', fontWeight: 800, color: '#24153F' }}>Confirm Your Booking</span>
@@ -4799,11 +5082,8 @@ export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) 
       if (!res || !res.ride || !res.ride.id) {
         throw new Error(res?.error || 'Booking confirmation was not received from dispatch.');
       }
-      GLOBAL_ACTIVE_RIDE = res.ride;
+      restoreCustomerActiveRide(res.ride);
       GLOBAL_BARGAIN_FARE = res.ride.fare || total;
-      try {
-        sessionStorage.setItem('fg_active_ride', JSON.stringify(res.ride));
-      } catch (e) {}
       socketService.subscribeToRide(res.ride.id);
       idempotencyKeyRef.current = `bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       onNavigate('s14_finding_driver');
@@ -4818,10 +5098,10 @@ export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <button onClick={() => onNavigate('s12_booking_confirm')} style={{ color: '#FFFFFF' }}>
+        <button onClick={() => onNavigate('s12_booking_confirm')} aria-label="Back to booking confirmation" style={{ color: '#FFFFFF', minWidth: '48px', minHeight: '48px', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <ArrowLeft size={20} />
         </button>
-        <span style={{ fontSize: '18px', fontWeight: 800 }}>Fare & Payment</span>
+        <span style={{ fontSize: '18px', fontWeight: 800 }}>{tr('Fare & Payment')}</span>
       </div>
 
       <div style={{ flex: 1, padding: '20px', overflowY: 'auto' }}>
@@ -4890,9 +5170,9 @@ export function Screen13FareEstimate({ onNavigate, selectedVehicle = 'sedan' }) 
                 GLOBAL_PAYMENT_RETURN_SCREEN = 's13_fare_estimate';
                 onNavigate('s26_payment_methods');
               }}
-              style={{ fontSize: '12px', color: '#5427A8', fontWeight: 800, background: '#F4EEFF', border: '1px solid #D8CDF3', padding: '3px 10px', borderRadius: '8px', cursor: 'pointer' }}
+              style={{ minHeight: '48px', fontSize: '12px', color: '#5427A8', fontWeight: 800, background: '#F4EEFF', border: '1px solid #D8CDF3', padding: '0 14px', borderRadius: '10px', cursor: 'pointer' }}
             >
-              Change
+              {tr('Change')}
             </button>
           </div>
 
@@ -4985,6 +5265,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
   const offeredFare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(vehicle, routeMetrics.distanceKm, routeMetrics.durationMin).total;
 
   useEffect(() => {
+    let active = true;
     let searchTimer = null;
 
     let myRide = GLOBAL_ACTIVE_RIDE;
@@ -4995,7 +5276,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
           myRide = JSON.parse(stored);
           GLOBAL_ACTIVE_RIDE = myRide;
         }
-      } catch (e) {}
+      } catch (e) { }
     }
     const myRideId = myRide?.id;
     if (myRideId) {
@@ -5005,21 +5286,23 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
     // Check live if any driver matching selected vehicle category is online right now
     RideXAPI.getOnlineDriversCount(selectedVehicle || 'sedan')
       .then((res) => {
+        if (!active) return;
         if (res && res.count === 0) {
           // If no matching driver is online, show radar for 3 seconds, then show unreachable
           searchTimer = setTimeout(() => {
-            setIsUnreachable(true);
+            if (active) setIsUnreachable(true);
           }, 3000);
         } else {
           // If matching drivers are online, give 18 seconds for any driver to review & accept
           searchTimer = setTimeout(() => {
-            setIsUnreachable(true);
+            if (active) setIsUnreachable(true);
           }, 18000);
         }
       })
       .catch(() => {
+        if (!active) return;
         searchTimer = setTimeout(() => {
-          setIsUnreachable(true);
+          if (active) setIsUnreachable(true);
         }, 5000);
       });
 
@@ -5063,75 +5346,80 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
 
     const unsubSocket = socketService.on('ride:status_changed', (data) => {
       if (!myRideId || (data && data.rideId && data.rideId !== myRideId)) return;
-      if (data && data.ride) {
-        GLOBAL_ACTIVE_RIDE = data.ride;
-        try {
-          sessionStorage.setItem('fg_active_ride', JSON.stringify(data.ride));
-        } catch (e) {}
-        if (data.ride.driver) {
-          setGlobalActiveDriver(data.ride.driver);
-        }
+      if (data?.status === 'cancelled') {
+        if (data?.cancelledBy === 'driver') setDriverCancelledNotice(data?.message);
+        clearCustomerActiveRide();
+        onNavigate('s07_home');
+        return;
       }
+      if (data && data.status) handleStatus(data.status);
+    });
+
+    const unsubDriverCancel = socketService.on('ride:driver_cancelled', (data) => {
+      if (myRideId && data?.rideId && data.rideId !== myRideId) return;
+      setDriverCancelledNotice(data?.message);
+      clearCustomerActiveRide();
+      onNavigate('s07_home');
     });
 
     const unsubUpdated = socketService.on('ride:updated', (ride) => {
       if (!myRideId || (ride && ride.id && ride.id !== myRideId)) return;
+      if (ride?.status === 'cancelled') {
+        if (ride?.cancelledBy === 'driver') setDriverCancelledNotice(ride?.message);
+        clearCustomerActiveRide();
+        onNavigate('s07_home');
+        return;
+      }
       if (ride) {
-        GLOBAL_ACTIVE_RIDE = ride;
-        try {
-          sessionStorage.setItem('fg_active_ride', JSON.stringify(ride));
-        } catch (e) {}
-        if (ride.driver) {
-          setGlobalActiveDriver(ride.driver);
-        }
+        persistCustomerRideSnapshot(ride);
       }
     });
 
     // Also poll active ride status every 2.5s as fallback in case WebSocket reconnects during booking
     const pollRideInterval = myRideId
       ? setInterval(() => {
-          RideXAPI.getActiveRide(myRideId)
-            .then((res) => {
-              const r = res && res.ride;
-              if (r && r.driver && (r.status === 'driver_assigned' || r.status === 'driver_arriving' || r.status === 'driver_arrived')) {
-                setIsUnreachable(false);
-                if (searchTimer) clearTimeout(searchTimer);
-                GLOBAL_ACTIVE_RIDE = r;
-                setGlobalActiveDriver(r.driver);
-                try {
-                  sessionStorage.setItem('fg_active_ride', JSON.stringify(r));
-                } catch (e) {}
-                setBids((prev) => {
-                  const d = r.driver;
-                  const dId = d.id || 'bid-real';
-                  if (prev.some((b) => (b.driverId && b.driverId === dId) || b.id === dId)) return prev;
-                  return [
-                    ...prev,
-                    {
-                      id: dId,
-                      driverId: dId,
-                      driverName: d.name || 'Driver Partner',
-                      rating: Number(d.rating) || 4.8,
-                      vehicle: `${d.vehicle?.model || 'Cab'} (${d.vehicle?.licensePlate || 'TN 57'})`,
-                      eta: '2 min away',
-                      fare: r.fare || offeredFare,
-                      type: 'accepted',
-                      driver: d,
-                    },
-                  ];
-                });
-              }
-            })
-            .catch(() => {});
-        }, 2500)
+        if (!active) return;
+        RideXAPI.getActiveRide(myRideId)
+          .then((res) => {
+            if (!active) return;
+            const r = res && res.ride;
+            if (r && r.driver && (r.status === 'driver_assigned' || r.status === 'driver_arriving' || r.status === 'driver_arrived')) {
+              setIsUnreachable(false);
+              if (searchTimer) clearTimeout(searchTimer);
+              persistCustomerRideSnapshot(r);
+              setBids((prev) => {
+                const d = r.driver;
+                const dId = d.id || 'bid-real';
+                if (prev.some((b) => (b.driverId && b.driverId === dId) || b.id === dId)) return prev;
+                return [
+                  ...prev,
+                  {
+                    id: dId,
+                    driverId: dId,
+                    driverName: d.name || 'Driver Partner',
+                    rating: Number(d.rating) || 4.8,
+                    vehicle: `${d.vehicle?.model || 'Cab'} (${d.vehicle?.licensePlate || 'TN 57'})`,
+                    eta: '2 min away',
+                    fare: r.fare || offeredFare,
+                    type: 'accepted',
+                    driver: d,
+                  },
+                ];
+              });
+            }
+          })
+          .catch(() => { });
+      }, 2500)
       : null;
 
     return () => {
+      active = false;
       if (searchTimer) clearTimeout(searchTimer);
       if (pollRideInterval) clearInterval(pollRideInterval);
       unsubNoDrivers();
       unsubBid();
       unsubSocket();
+      unsubDriverCancel();
       unsubUpdated();
     };
   }, [onNavigate, offeredFare, isRetrying, selectedVehicle]);
@@ -5161,8 +5449,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
       if (!res || !res.ride) {
         throw new Error(res?.error || 'Unable to reach dispatch service.');
       }
-      GLOBAL_ACTIVE_RIDE = res.ride;
-      try { sessionStorage.setItem('fg_active_ride', JSON.stringify(res.ride)); } catch (e) {}
+      persistCustomerRideSnapshot(res.ride);
       socketService.subscribeToRide(res.ride.id);
       setIsRetrying((prev) => !prev);
     } catch (err) {
@@ -5298,9 +5585,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
                       if (GLOBAL_ACTIVE_RIDE) {
                         GLOBAL_ACTIVE_RIDE.driver = selDriver;
                         GLOBAL_ACTIVE_RIDE.status = 'driver_assigned';
-                        try {
-                          sessionStorage.setItem('fg_active_ride', JSON.stringify(GLOBAL_ACTIVE_RIDE));
-                        } catch (e) {}
+                        persistCustomerRideSnapshot(GLOBAL_ACTIVE_RIDE);
                       }
                       onNavigate('s15_driver_assigned');
                     }}
@@ -5331,7 +5616,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
               </button>
               <button
                 onClick={() => {
-                  RideXAPI.cancelRide().catch(() => {});
+                  RideXAPI.cancelRide().catch(() => { });
                   onNavigate('s07_home');
                 }}
                 style={{ flex: 1, height: '42px', backgroundColor: '#FFF0F0', color: '#EF4444', fontWeight: 700, fontSize: '13px', borderRadius: '12px', border: '1px solid #FFD0D0', cursor: 'pointer' }}
@@ -5410,7 +5695,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
 
               <button
                 onClick={() => {
-                  RideXAPI.cancelRide().catch(() => {});
+                  RideXAPI.cancelRide().catch(() => { });
                   onNavigate('s07_home');
                 }}
                 style={{
@@ -5449,7 +5734,7 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
               </button>
               <button
                 onClick={() => {
-                  RideXAPI.cancelRide().catch(() => {});
+                  RideXAPI.cancelRide().catch(() => { });
                   onNavigate('s07_home');
                 }}
                 style={{ flex: 1, height: '42px', backgroundColor: '#FFF0F0', color: '#EF4444', fontWeight: 700, fontSize: '13px', borderRadius: '12px', border: '1px solid #FFD0D0', cursor: 'pointer' }}
@@ -5464,6 +5749,303 @@ export function Screen14FindingDriver({ onNavigate, selectedVehicle }) {
   );
 }
 
+function normalizeDriverCoords(coords) {
+  if (!coords) return null;
+  if (Array.isArray(coords) && coords.length >= 2) {
+    const lat = Number(coords[0]);
+    const lng = Number(coords[1]);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+  }
+  const src = coords.coords || coords.driverCoords || coords;
+  const lat = Number(src.lat ?? src.latitude);
+  const lng = Number(src.lng ?? src.lon ?? src.longitude);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+}
+
+function useActiveRideTracking(onNavigate, currentScreen) {
+  const initialRide = getActiveRideSnapshot();
+  const [driverLivePos, setDriverLivePos] = useState(() =>
+    normalizeDriverCoords(initialRide?.telematics?.driverCoords)
+  );
+  const [gpsMeta, setGpsMeta] = useState(() => ({ ...GLOBAL_GPS_META }));
+  const [retryingGps, setRetryingGps] = useState(false);
+
+  const retryGps = async () => {
+    if (retryingGps) return;
+    setRetryingGps(true);
+    try {
+      const granted = await DeviceLocation.requestPermission();
+      const highAcc = getAppSettings().highAccuracyGps !== false;
+      const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 6000 });
+      if (pos && !pos.isFallback) {
+        const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude).catch(() => '');
+        applyAutoGpsFix(pos.latitude, pos.longitude, addr, false, {
+          isFallback: false,
+          permission: 'granted',
+          accuracy: pos.accuracy,
+        });
+      } else {
+        applyAutoGpsFix(pos?.latitude, pos?.longitude, '', false, {
+          isFallback: true,
+          permission: granted ? 'unavailable' : 'denied',
+          reason: granted ? 'GPS disabled or weak signal — turn on Location.' : 'Location permission denied — enable GPS in settings.',
+        });
+      }
+    } catch { } finally {
+      setRetryingGps(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const snap = getActiveRideSnapshot();
+    const myRideId = snap?.id || null;
+    if (myRideId) {
+      socketService.subscribeToRide(myRideId);
+    }
+
+    const syncGps = (ev) => {
+      if (!active) return;
+      const next = ev?.detail?.gpsMeta || GLOBAL_GPS_META;
+      setGpsMeta({ ...next });
+    };
+    window.addEventListener('fg:gps-updated', syncGps);
+
+    const handleDriverTelemetry = (payload) => {
+      if (!active) return;
+      const activeId = getActiveRideSnapshot()?.id;
+      if (payload?.rideId && activeId && payload.rideId !== activeId) return;
+      const coords = normalizeDriverCoords(payload?.coords || payload);
+      if (!coords) return;
+      setDriverLivePos(coords);
+      if (GLOBAL_ACTIVE_RIDE) {
+        GLOBAL_ACTIVE_RIDE.telematics = {
+          ...(GLOBAL_ACTIVE_RIDE.telematics || {}),
+          driverCoords: { lat: coords[0], lng: coords[1], updatedAt: payload?.ts || Date.now() },
+        };
+        persistCustomerRideSnapshot(GLOBAL_ACTIVE_RIDE);
+      }
+    };
+
+    const handleRideStatus = (st, payload = {}) => {
+      if (!active || !st) return;
+      if (st === 'cancelled') {
+        if (payload?.cancelledBy === 'driver') {
+          setDriverCancelledNotice(payload?.message);
+        }
+        clearCustomerActiveRide();
+        onNavigate('s07_home');
+        return;
+      }
+      if (st === 'driver_arriving' && currentScreen === 's15_driver_assigned') {
+        onNavigate('s16_driver_arriving');
+      } else if (st === 'driver_arrived' && currentScreen !== 's17_driver_arrived') {
+        sounds.playDriverArrived();
+        onNavigate('s17_driver_arrived');
+      } else if ((st === 'trip_started' || st === 'trip_in_progress' || st === 'in_progress') && currentScreen !== 's19_trip_in_progress' && currentScreen !== 's18_trip_started') {
+        onNavigate('s19_trip_in_progress');
+      } else if (st === 'completed' && currentScreen !== 's20_trip_completed' && currentScreen !== 's21_confirm_payment' && payload?.paymentStatus !== 'Paid') {
+        sounds.playTripCompleted();
+        onNavigate('s20_trip_completed');
+      }
+    };
+
+    const unsubStatus = socketService.on('ride:status_changed', (data) => {
+      if (!active) return;
+      const activeId = getActiveRideSnapshot()?.id;
+      if (data?.rideId && activeId && data.rideId !== activeId) return;
+      if (data?.ride) persistCustomerRideSnapshot(data.ride);
+      if (data?.status) handleRideStatus(data.status, data);
+    });
+    const unsubUpdated = socketService.on('ride:updated', (ride) => {
+      if (!active) return;
+      const activeId = getActiveRideSnapshot()?.id;
+      if (ride?.id && activeId && ride.id !== activeId) return;
+      if (ride) persistCustomerRideSnapshot(ride);
+      const tc = normalizeDriverCoords(ride?.telematics?.driverCoords);
+      if (tc) setDriverLivePos(tc);
+      if (ride?.status) handleRideStatus(ride.status, ride);
+    });
+    const unsubDriverCancelled = socketService.on('ride:driver_cancelled', (data) => {
+      if (!active) return;
+      const activeId = getActiveRideSnapshot()?.id;
+      if (data?.rideId && activeId && data.rideId !== activeId) return;
+      setDriverCancelledNotice(data?.message);
+      clearCustomerActiveRide();
+      onNavigate('s07_home');
+    });
+    const unsubCancelled = socketService.on('ride:cancelled', (data) => {
+      if (!active) return;
+      const activeId = getActiveRideSnapshot()?.id;
+      if (data?.rideId && activeId && data.rideId !== activeId) return;
+      if (data?.cancelledBy === 'driver') setDriverCancelledNotice(data?.message);
+      clearCustomerActiveRide();
+      onNavigate('s07_home');
+    });
+    const unsubTelemetry = socketService.on('driver:telematics', handleDriverTelemetry);
+
+    const pollInterval = myRideId
+      ? setInterval(() => {
+        if (!active) return;
+        RideXAPI.getActiveRide(myRideId).then((res) => {
+          if (!active) return;
+          const r = res?.ride;
+          if (!r) return;
+          persistCustomerRideSnapshot(r);
+          const tc = normalizeDriverCoords(r.telematics?.driverCoords);
+          if (tc) setDriverLivePos(tc);
+          if (r.status) handleRideStatus(r.status, r);
+        }).catch(() => { });
+      }, 2500)
+      : null;
+
+    return () => {
+      active = false;
+      window.removeEventListener('fg:gps-updated', syncGps);
+      unsubStatus();
+      unsubUpdated();
+      unsubDriverCancelled();
+      unsubCancelled();
+      unsubTelemetry();
+      if (pollInterval) clearInterval(pollInterval);
+    };
+  }, [onNavigate, currentScreen]);
+
+  return { driverLivePos, gpsMeta, retryGps, retryingGps };
+}
+
+function ActiveGpsWarningBanner({ gpsMeta, onRetry, retrying }) {
+  const [settings] = useAppSettings();
+  if (!gpsMeta?.isFallback) return null;
+  const fallbackText = tr('GPS turned off mid-trip. Enable Location for live accuracy.', settings.language);
+  return (
+    <div
+      role="alert"
+      style={{
+        position: 'absolute',
+        top: 'max(10px, calc(env(safe-area-inset-top, 0px) + 6px))',
+        left: '12px',
+        right: '68px',
+        zIndex: 35,
+        backgroundColor: '#FEF3C7',
+        border: '1.5px solid #F59E0B',
+        borderRadius: '12px',
+        padding: '8px 10px',
+        color: '#92400E',
+        fontSize: '11.5px',
+        fontWeight: 700,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
+      }}
+    >
+      <span>{gpsMeta.reason ? tr(gpsMeta.reason, settings.language) : fallbackText}</span>
+      {onRetry && (
+        <button
+          type="button"
+          aria-label="Retry GPS lock"
+          disabled={retrying}
+          onClick={onRetry}
+          style={{
+            minWidth: '48px',
+            minHeight: '48px',
+            padding: '0 10px',
+            borderRadius: '10px',
+            backgroundColor: '#5427A8',
+            color: '#FFFFFF',
+            border: 'none',
+            fontWeight: 800,
+            fontSize: '11px',
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+        >
+          {retrying ? '...' : tr('Enable', settings.language)}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RideCancelControls({ onNavigate, feeNote = 'Free cancellation applies before pickup (₹0 fee).', bottomSpacing = false }) {
+  const [settings] = useAppSettings();
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+
+  if (!showCancelConfirm) {
+    return (
+      <button
+        type="button"
+        aria-label="Cancel Ride"
+        onClick={() => {
+          setCancelError('');
+          setShowCancelConfirm(true);
+        }}
+        style={{
+          width: '100%',
+          minHeight: '48px',
+          backgroundColor: '#FFF5F5',
+          color: '#DC2626',
+          border: '1px solid #FECACA',
+          borderRadius: '12px',
+          fontSize: '13.5px',
+          fontWeight: 800,
+          cursor: 'pointer',
+          marginBottom: bottomSpacing ? '10px' : 0,
+        }}
+      >
+        {tr('Cancel Ride', settings.language)}
+      </button>
+    );
+  }
+
+  return (
+    <div style={{ backgroundColor: '#FEF2F2', border: '1.5px solid #FCA5A5', borderRadius: '12px', padding: '12px', marginBottom: bottomSpacing ? '10px' : 0 }}>
+      <div style={{ fontSize: '13px', fontWeight: 800, color: '#991B1B', marginBottom: '4px' }}>{tr('Cancel this ride?', settings.language)}</div>
+      <div style={{ fontSize: '11.5px', color: '#7F1D1D', marginBottom: '10px' }}>{feeNote}</div>
+      {cancelError && (
+        <div role="alert" style={{ fontSize: '11.5px', color: '#B91C1C', fontWeight: 700, marginBottom: '8px' }}>{cancelError}</div>
+      )}
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button
+          type="button"
+          disabled={isCancelling}
+          onClick={() => setShowCancelConfirm(false)}
+          style={{ flex: 1, minHeight: '48px', backgroundColor: '#FFFFFF', color: '#24153F', border: '1px solid #CBD5E1', borderRadius: '10px', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}
+        >
+          {tr('Keep Ride', settings.language)}
+        </button>
+        <button
+          type="button"
+          disabled={isCancelling}
+          onClick={async () => {
+            if (isCancelling) return;
+            setIsCancelling(true);
+            setCancelError('');
+            try {
+              const snap = getActiveRideSnapshot();
+              await RideXAPI.cancelRide(snap?.id || undefined);
+              clearCustomerActiveRide();
+              sounds.playTick();
+              onNavigate('s07_home');
+            } catch (err) {
+              setCancelError(err?.message || 'Unable to cancel ride right now.');
+            } finally {
+              setIsCancelling(false);
+            }
+          }}
+          style={{ flex: 1, minHeight: '48px', backgroundColor: '#DC2626', color: '#FFFFFF', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '13px', cursor: isCancelling ? 'wait' : 'pointer' }}
+        >
+          {isCancelling ? tr('Cancelling...', settings.language) : tr('Confirm Cancel', settings.language)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // Screen 15 — Driver Assigned
 export function Screen15DriverAssigned({ onNavigate }) {
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -5473,6 +6055,7 @@ export function Screen15DriverAssigned({ onNavigate }) {
   const activeDriver = getActiveDriver();
   const routeMetrics = getCurrentRouteMetrics();
   const agreedFare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin).total;
+  const { driverLivePos, gpsMeta, retryGps, retryingGps } = useActiveRideTracking(onNavigate, 's15_driver_assigned');
 
   const handleShareTrip = async () => {
     if (isSharing) return;
@@ -5489,39 +6072,20 @@ export function Screen15DriverAssigned({ onNavigate }) {
     setIsSharing(false);
   };
 
-  useEffect(() => {
-    const handleStatus = (st) => {
-      if (!st) return;
-      if (st === 'driver_arrived') {
-        sounds.playDriverArrived();
-        onNavigate('s17_driver_arrived');
-      } else if (st === 'trip_started' || st === 'trip_in_progress') {
-        onNavigate('s19_trip_in_progress');
-      } else if (st === 'driver_arriving') {
-        onNavigate('s16_driver_arriving');
-      } else if (st === 'completed') {
-        sounds.playTripCompleted();
-        onNavigate('s20_trip_completed');
-      }
-    };
-    const unsub1 = socketService.on('ride:status_changed', (data) => {
-      if (data?.rideId && GLOBAL_ACTIVE_RIDE?.id && data.rideId !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (data && data.status) handleStatus(data.status);
-    });
-    const unsub2 = socketService.on('ride:updated', (ride) => {
-      if (ride?.id && GLOBAL_ACTIVE_RIDE?.id && ride.id !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (ride && ride.status) handleStatus(ride.status);
-    });
-    return () => {
-      unsub1();
-      unsub2();
-    };
-  }, [onNavigate]);
-
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
+      <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
       <div style={{ flex: 1 }}>
-        <MapCanvas tripState="arriving" showRoute={true} progress={0.12} safeTop={true} />
+        <MapCanvas
+          tripState="arriving"
+          showRoute={true}
+          progress={0.12}
+          driverPosition={driverLivePos}
+          driverName={activeDriver.name}
+          driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
+          carModel={activeDriver.vehicle.model}
+          safeTop={true}
+        />
       </div>
 
       <div style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: '26px', borderTopRightRadius: '26px', padding: '20px 20px 16px', borderTop: '1.5px solid #E5DFF0', boxShadow: '0 -8px 24px rgba(36, 21, 63, 0.12)', zIndex: 20 }}>
@@ -5536,7 +6100,7 @@ export function Screen15DriverAssigned({ onNavigate }) {
 
         {/* Driver Card */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px', backgroundColor: '#F8F6FD', borderRadius: '16px', padding: '14px', marginBottom: '14px', border: '1px solid #E5DFF0' }}>
-          <div style={{ width: '50px', height: '50px', borderRadius: '50%', backgroundImage: `url(${activeDriver.avatar})`, backgroundSize: 'cover', border: '2px solid #5427A8' }} />
+          <UserAvatar user={activeDriver} size={50} border="2px solid #5427A8" />
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: '16px', fontWeight: 800, color: '#24153F' }}>{activeDriver.name}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: '#D4A000', fontWeight: 700 }}>
@@ -5572,17 +6136,17 @@ export function Screen15DriverAssigned({ onNavigate }) {
             type="button"
             aria-label="Call Driver"
             onClick={() => setIsCallOpen(true)}
-            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
           >
-            <Phone size={14} color="#5427A8" /> Call
+            <Phone size={14} color="#5427A8" /> {tr('Call')}
           </button>
           <button
             type="button"
             aria-label="Chat with Driver"
             onClick={() => setIsChatOpen(true)}
-            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, position: 'relative', cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, position: 'relative', cursor: 'pointer' }}
           >
-            <MessageSquare size={14} color="#5427A8" /> Chat
+            <MessageSquare size={14} color="#5427A8" /> {tr('Chat')}
             <span style={{ position: 'absolute', top: '7px', right: '7px', width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#16A34A' }} />
           </button>
           <button
@@ -5590,17 +6154,17 @@ export function Screen15DriverAssigned({ onNavigate }) {
             aria-label="Share Live Trip"
             disabled={isSharing}
             onClick={handleShareTrip}
-            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: isSharing ? 'wait' : 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: isSharing ? 'wait' : 'pointer' }}
           >
-            <Share2 size={14} color="#5427A8" /> {isSharing ? '...' : 'Share'}
+            <Share2 size={14} color="#5427A8" /> {isSharing ? '...' : tr('Share')}
           </button>
           <button
             type="button"
             aria-label="Safety Center"
             onClick={() => onNavigate('s31_safety')}
-            style={{ minHeight: '44px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700, cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '12px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700, cursor: 'pointer' }}
           >
-            <ShieldAlert size={14} /> Safety
+            <ShieldAlert size={14} /> {tr('Safety')}
           </button>
         </div>
 
@@ -5650,39 +6214,14 @@ export function Screen16DriverArriving({ onNavigate }) {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isCallOpen, setIsCallOpen] = useState(false);
   const activeDriver = getActiveDriver();
+  const { driverLivePos, gpsMeta, retryGps, retryingGps } = useActiveRideTracking(onNavigate, 's16_driver_arriving');
 
   useEffect(() => {
     const timer = setInterval(() => {
       setCountdown((prev) => (prev > 1 ? prev - 1 : 1));
     }, 1000);
-
-    const handleStatus = (st) => {
-      if (!st) return;
-      if (st === 'driver_arrived') {
-        sounds.playDriverArrived();
-        onNavigate('s17_driver_arrived');
-      } else if (st === 'trip_started' || st === 'trip_in_progress') {
-        onNavigate('s19_trip_in_progress');
-      } else if (st === 'completed') {
-        sounds.playTripCompleted();
-        onNavigate('s20_trip_completed');
-      }
-    };
-    const unsub1 = socketService.on('ride:status_changed', (data) => {
-      if (data?.rideId && GLOBAL_ACTIVE_RIDE?.id && data.rideId !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (data && data.status) handleStatus(data.status);
-    });
-    const unsub2 = socketService.on('ride:updated', (ride) => {
-      if (ride?.id && GLOBAL_ACTIVE_RIDE?.id && ride.id !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (ride && ride.status) handleStatus(ride.status);
-    });
-
-    return () => {
-      clearInterval(timer);
-      unsub1();
-      unsub2();
-    };
-  }, [onNavigate]);
+    return () => clearInterval(timer);
+  }, []);
 
   const minutes = Math.floor(countdown / 60);
   const seconds = countdown % 60;
@@ -5694,12 +6233,15 @@ export function Screen16DriverArriving({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
+      <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
       <div style={{ flex: 1 }}>
         <MapCanvas
           tripState="arriving"
           showRoute={true}
           progress={arrivalProgress}
+          driverPosition={driverLivePos}
           driverName={activeDriver.name}
+          driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
           carModel={activeDriver.vehicle.model}
           safeTop={true}
         />
@@ -5738,7 +6280,7 @@ export function Screen16DriverArriving({ onNavigate }) {
 
         {/* Driver Card with Quick Chat & Call Triggers */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', backgroundColor: '#F8F6FD', borderRadius: '14px', padding: '12px', marginBottom: '14px', border: '1px solid #E5DFF0' }}>
-          <div style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundImage: `url(${activeDriver.avatar})`, backgroundSize: 'cover', border: '2px solid #5427A8', flexShrink: 0 }} />
+          <UserAvatar user={activeDriver} size={46} border="2px solid #5427A8" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: '15px', fontWeight: 800, color: '#24153F', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{activeDriver.name}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#6B5B7D' }}>
@@ -5758,8 +6300,9 @@ export function Screen16DriverArriving({ onNavigate }) {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginBottom: '14px' }}>
           <button
             onClick={() => setIsCallOpen(true)}
+            aria-label="Call Driver"
             style={{
-              height: '42px',
+              minHeight: '48px',
               backgroundColor: '#F6F1FF',
               border: '1.5px solid #5427A8',
               borderRadius: '10px',
@@ -5773,12 +6316,13 @@ export function Screen16DriverArriving({ onNavigate }) {
               cursor: 'pointer'
             }}
           >
-            <Phone size={15} color="#5427A8" /> Call {activeDriver.name}
+            <Phone size={15} color="#5427A8" /> {tr('Call')}
           </button>
           <button
             onClick={() => setIsChatOpen(true)}
+            aria-label="Chat with Driver"
             style={{
-              height: '42px',
+              minHeight: '48px',
               backgroundColor: '#5427A8',
               border: 'none',
               borderRadius: '10px',
@@ -5793,13 +6337,14 @@ export function Screen16DriverArriving({ onNavigate }) {
               position: 'relative'
             }}
           >
-            <MessageSquare size={15} color="#FFFFFF" /> Chat
+            <MessageSquare size={15} color="#FFFFFF" /> {tr('Chat')}
             <span style={{ position: 'absolute', top: '6px', right: '8px', width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#F5C400', border: '1.5px solid #5427A8' }} />
           </button>
           <button
             onClick={() => onNavigate('s31_safety')}
+            aria-label="Safety Center"
             style={{
-              height: '42px',
+              minHeight: '48px',
               backgroundColor: '#FFF0F0',
               border: '1px solid #FFD0D0',
               borderRadius: '10px',
@@ -5813,16 +6358,21 @@ export function Screen16DriverArriving({ onNavigate }) {
               cursor: 'pointer'
             }}
           >
-            <ShieldAlert size={15} /> Safety
+            <ShieldAlert size={15} /> {tr('Safety')}
           </button>
         </div>
 
-        <button
-          onClick={() => onNavigate('s17_driver_arrived')}
-          style={{ width: '100%', height: '48px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '14px', borderRadius: '12px', boxShadow: '0 4px 14px rgba(245, 196, 0, 0.4)', cursor: 'pointer' }}
-        >
-          Simulate: Driver Has Arrived →
-        </button>
+        {/* Cancel Ride Action & Confirmation */}
+        <RideCancelControls onNavigate={onNavigate} bottomSpacing={Boolean(import.meta.env?.DEV)} />
+
+        {import.meta.env?.DEV && (
+          <button
+            onClick={() => onNavigate('s17_driver_arrived')}
+            style={{ width: '100%', height: '48px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '14px', borderRadius: '12px', boxShadow: '0 4px 14px rgba(245, 196, 0, 0.4)', cursor: 'pointer' }}
+          >
+            Simulate: Driver Has Arrived →
+          </button>
+        )}
       </div>
 
       {/* In-Ride Chat Drawer */}
@@ -5850,39 +6400,23 @@ export function Screen17DriverArrived({ onNavigate }) {
   const [isCallOpen, setIsCallOpen] = useState(false);
   const activeDriver = getActiveDriver();
 
+  const { driverLivePos, gpsMeta, retryGps, retryingGps } = useActiveRideTracking(onNavigate, 's17_driver_arrived');
+
   useEffect(() => {
     sounds.playDriverArrived();
-    const handleStatus = (st) => {
-      if (!st) return;
-      if (st === 'trip_started' || st === 'trip_in_progress') {
-        onNavigate('s19_trip_in_progress');
-      } else if (st === 'completed') {
-        sounds.playTripCompleted();
-        onNavigate('s20_trip_completed');
-      }
-    };
-    const unsub1 = socketService.on('ride:status_changed', (data) => {
-      if (data?.rideId && GLOBAL_ACTIVE_RIDE?.id && data.rideId !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (data && data.status) handleStatus(data.status);
-    });
-    const unsub2 = socketService.on('ride:updated', (ride) => {
-      if (ride?.id && GLOBAL_ACTIVE_RIDE?.id && ride.id !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (ride && ride.status) handleStatus(ride.status);
-    });
-    return () => {
-      unsub1();
-      unsub2();
-    };
-  }, [onNavigate]);
+  }, []);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
+      <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
       <div style={{ flex: 1 }}>
         <MapCanvas
           tripState="arrived"
           showRoute={true}
           progress={1}
+          driverPosition={driverLivePos}
           driverName={activeDriver.name}
+          driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
           carModel={activeDriver.vehicle.model}
           safeTop={true}
         />
@@ -5901,7 +6435,7 @@ export function Screen17DriverArrived({ onNavigate }) {
         <div style={{ backgroundColor: '#F8F6FD', border: '1.5px solid #5427A8', borderRadius: '12px', padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
           <div>
             <div style={{ fontSize: '11px', color: '#6B5B7D', fontWeight: 600 }}>START PIN / OTP</div>
-            <div style={{ fontSize: '20px', fontWeight: 900, color: '#5427A8', letterSpacing: '2px' }}>{GLOBAL_ACTIVE_RIDE?.otp || '4819'}</div>
+            <div style={{ fontSize: '20px', fontWeight: 900, color: '#5427A8', letterSpacing: '2px' }}>{getActiveRideSnapshot()?.otp || '----'}</div>
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ backgroundColor: '#F5C400', color: '#24153F', fontSize: '11px', fontWeight: 800, padding: '4px 8px', borderRadius: '6px' }}>
@@ -5915,15 +6449,17 @@ export function Screen17DriverArrived({ onNavigate }) {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
           <button
             onClick={() => setIsCallOpen(true)}
-            style={{ height: '40px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
+            aria-label="Call Driver"
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
           >
-            <Phone size={14} color="#5427A8" /> Call {activeDriver.name}
+            <Phone size={14} color="#5427A8" /> {tr('Call')} {activeDriver.name}
           </button>
           <button
             onClick={() => setIsChatOpen(true)}
-            style={{ height: '40px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
+            aria-label="Chat with Driver"
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1px solid #E5DFF0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '12px', color: '#24153F', fontWeight: 700, cursor: 'pointer' }}
           >
-            <MessageSquare size={14} color="#5427A8" /> Chat ("I'm coming")
+            <MessageSquare size={14} color="#5427A8" /> {tr('Chat')} ("I'm coming")
           </button>
         </div>
 
@@ -5956,39 +6492,19 @@ export function Screen18TripStarted({ onNavigate }) {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isCallOpen, setIsCallOpen] = useState(false);
   const activeDriver = getActiveDriver();
-
-  useEffect(() => {
-    const handleStatus = (st) => {
-      if (!st) return;
-      if (st === 'completed') {
-        sounds.playTripCompleted();
-        onNavigate('s20_trip_completed');
-      } else if (st === 'trip_in_progress') {
-        onNavigate('s19_trip_in_progress');
-      }
-    };
-    const unsub1 = socketService.on('ride:status_changed', (data) => {
-      if (data?.rideId && GLOBAL_ACTIVE_RIDE?.id && data.rideId !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (data && data.status) handleStatus(data.status);
-    });
-    const unsub2 = socketService.on('ride:updated', (ride) => {
-      if (ride?.id && GLOBAL_ACTIVE_RIDE?.id && ride.id !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (ride && ride.status) handleStatus(ride.status);
-    });
-    return () => {
-      unsub1();
-      unsub2();
-    };
-  }, [onNavigate]);
+  const { driverLivePos, gpsMeta, retryGps, retryingGps } = useActiveRideTracking(onNavigate, 's18_trip_started');
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
+      <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
       <div style={{ flex: 1 }}>
         <MapCanvas
           tripState="in_progress"
           showRoute={true}
           progress={0.15}
+          driverPosition={driverLivePos}
           driverName={activeDriver.name}
+          driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
           carModel={activeDriver.vehicle.model}
           safeTop={true}
         />
@@ -5998,11 +6514,11 @@ export function Screen18TripStarted({ onNavigate }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
           <div>
             <div style={{ fontSize: '11px', color: '#16A34A', fontWeight: 800, letterSpacing: '0.5px' }}>TRIP IN PROGRESS</div>
-            <div style={{ fontSize: '17px', fontWeight: 800, color: '#24153F' }}>Heading to {(GLOBAL_DESTINATION_LOCATION || 'Palani Road').split(',')[0]}</div>
+            <div style={{ fontSize: '17px', fontWeight: 800, color: '#24153F' }}>Heading to {(GLOBAL_DESTINATION_LOCATION || getActiveRideSnapshot()?.destination || 'Destination').split(',')[0]}</div>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '18px', fontWeight: 900, color: '#5427A8' }}>22 min</div>
-            <div style={{ fontSize: '11px', color: '#6B5B7D' }}>7.8 km left</div>
+            <div style={{ fontSize: '18px', fontWeight: 900, color: '#5427A8' }}>{getCurrentRouteMetrics().durationMin} min</div>
+            <div style={{ fontSize: '11px', color: '#6B5B7D' }}>{getCurrentRouteMetrics().distanceKm} km left</div>
           </div>
         </div>
 
@@ -6061,34 +6577,14 @@ export function Screen19TripInProgress({ onNavigate }) {
   const [isCallOpen, setIsCallOpen] = useState(false);
   const [shareFeedback, setShareFeedback] = useState(null);
   const activeDriver = getActiveDriver();
+  const { driverLivePos, gpsMeta, retryGps, retryingGps } = useActiveRideTracking(onNavigate, 's19_trip_in_progress');
 
   useEffect(() => {
     const timer = setInterval(() => {
       setTripSeconds((prev) => (prev > 1 ? prev - 1 : 1));
     }, 1000);
-
-    const handleStatus = (st) => {
-      if (!st) return;
-      if (st === 'completed') {
-        sounds.playTripCompleted();
-        onNavigate('s20_trip_completed');
-      }
-    };
-    const unsub1 = socketService.on('ride:status_changed', (data) => {
-      if (data?.rideId && GLOBAL_ACTIVE_RIDE?.id && data.rideId !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (data && data.status) handleStatus(data.status);
-    });
-    const unsub2 = socketService.on('ride:updated', (ride) => {
-      if (ride?.id && GLOBAL_ACTIVE_RIDE?.id && ride.id !== GLOBAL_ACTIVE_RIDE.id) return;
-      if (ride && ride.status) handleStatus(ride.status);
-    });
-
-    return () => {
-      clearInterval(timer);
-      unsub1();
-      unsub2();
-    };
-  }, [onNavigate]);
+    return () => clearInterval(timer);
+  }, []);
 
   const minutes = Math.floor(tripSeconds / 60);
   const seconds = tripSeconds % 60;
@@ -6099,12 +6595,15 @@ export function Screen19TripInProgress({ onNavigate }) {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', position: 'relative' }}>
+      <ActiveGpsWarningBanner gpsMeta={gpsMeta} onRetry={retryGps} retrying={retryingGps} />
       <div style={{ flex: 1 }}>
         <MapCanvas
           tripState="in_progress"
           showRoute={true}
           progress={tripProgress}
+          driverPosition={driverLivePos}
           driverName={activeDriver.name}
+          driverPlate={activeDriver?.vehicle?.licensePlate || activeDriver?.vehicleNumber}
           carModel={activeDriver.vehicle.model}
           safeTop={true}
         />
@@ -6133,7 +6632,7 @@ export function Screen19TripInProgress({ onNavigate }) {
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '15px', fontWeight: 900, color: '#24153F' }}>{distKm} km left</div>
-            <div style={{ fontSize: '11px', color: '#5427A8', fontWeight: 700 }}>{(GLOBAL_DESTINATION_LOCATION || 'Palani Road').split(',')[0]}</div>
+            <div style={{ fontSize: '11px', color: '#5427A8', fontWeight: 700 }}>{(GLOBAL_DESTINATION_LOCATION || getActiveRideSnapshot()?.destination || 'Destination').split(',')[0]}</div>
           </div>
         </div>
 
@@ -6154,41 +6653,46 @@ export function Screen19TripInProgress({ onNavigate }) {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '6px', marginBottom: '12px' }}>
           <button
             type="button"
+            aria-label="Chat with Driver"
             onClick={() => setIsChatOpen(true)}
-            style={{ minHeight: '44px', backgroundColor: '#5427A8', border: 'none', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer', position: 'relative' }}
+            style={{ minHeight: '48px', backgroundColor: '#5427A8', border: 'none', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer', position: 'relative' }}
           >
-            <MessageSquare size={14} color="#FFFFFF" /> Chat
+            <MessageSquare size={14} color="#FFFFFF" /> {tr('Chat')}
             <span style={{ position: 'absolute', top: '7px', right: '6px', width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#F5C400' }} />
           </button>
           <button
             type="button"
+            aria-label="Call Driver"
             onClick={() => setIsCallOpen(true)}
-            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1.5px solid #5427A8', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#5427A8', fontWeight: 800, cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1.5px solid #5427A8', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#5427A8', fontWeight: 800, cursor: 'pointer' }}
           >
-            <Phone size={14} color="#5427A8" /> Call
+            <Phone size={14} color="#5427A8" /> {tr('Call')}
           </button>
           <button
             type="button"
+            aria-label="Share Live Trip"
             onClick={async () => {
+              const snap = getActiveRideSnapshot();
               const res = await shareLiveTripLink({
-                rideId: GLOBAL_ACTIVE_RIDE?.id || '',
-                pickup: GLOBAL_PICKUP_LOCATION || GLOBAL_ACTIVE_RIDE?.pickup,
-                destination: GLOBAL_DESTINATION_LOCATION || GLOBAL_ACTIVE_RIDE?.destination,
+                rideId: snap?.id || '',
+                pickup: GLOBAL_PICKUP_LOCATION || snap?.pickup,
+                destination: GLOBAL_DESTINATION_LOCATION || snap?.destination,
                 driverName: activeDriver?.name,
                 licensePlate: activeDriver?.vehicle?.licensePlate,
               });
               setShareFeedback(res);
             }}
-            style={{ minHeight: '44px', backgroundColor: '#F6F1FF', border: '1px solid #D8CDF3', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#5427A8', fontWeight: 800, cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#F6F1FF', border: '1px solid #D8CDF3', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#5427A8', fontWeight: 800, cursor: 'pointer' }}
           >
-            <Share2 size={14} color="#5427A8" /> Share
+            <Share2 size={14} color="#5427A8" /> {tr('Share')}
           </button>
           <button
             type="button"
+            aria-label="Safety Center"
             onClick={() => onNavigate('s31_safety')}
-            style={{ minHeight: '44px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700, cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#FFF0F0', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '11.5px', color: '#EF4444', border: '1px solid #FFD0D0', fontWeight: 700, cursor: 'pointer' }}
           >
-            <ShieldAlert size={14} /> Safety
+            <ShieldAlert size={14} /> {tr('Safety')}
           </button>
         </div>
 
@@ -6198,12 +6702,21 @@ export function Screen19TripInProgress({ onNavigate }) {
           </div>
         )}
 
-        <button
-          onClick={() => onNavigate('s20_trip_completed')}
-          style={{ width: '100%', height: '48px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '14px', borderRadius: '12px', boxShadow: '0 4px 14px rgba(245, 196, 0, 0.4)', cursor: 'pointer' }}
-        >
-          Simulate: Trip Completed →
-        </button>
+        {/* Cancel Ride Action & Confirmation */}
+        <RideCancelControls
+          onNavigate={onNavigate}
+          feeNote="Cancellation during an active trip may include distance travelled so far."
+          bottomSpacing={Boolean(import.meta.env?.DEV)}
+        />
+
+        {import.meta.env?.DEV && (
+          <button
+            onClick={() => onNavigate('s20_trip_completed')}
+            style={{ width: '100%', height: '48px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '14px', borderRadius: '12px', boxShadow: '0 4px 14px rgba(245, 196, 0, 0.4)', cursor: 'pointer' }}
+          >
+            Simulate: Trip Completed →
+          </button>
+        )}
       </div>
 
       {/* In-Ride Chat Drawer */}
@@ -6234,9 +6747,10 @@ export function Screen20TripCompleted({ onNavigate }) {
   const activeDriver = getActiveDriver() || {};
   const routeMetrics = getCurrentRouteMetrics();
   const fare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin).total;
+  const isAlreadyPaid = getActiveRideSnapshot()?.paymentStatus === 'Paid';
   const payment = (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT)) ||
-                  (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods[0]) ||
-                  { id: 'pm-upi', type: 'UPI', title: 'Google Pay UPI', detail: 'Fast & Secure UPI' };
+    (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods[0]) ||
+    { id: 'pm-upi', type: 'UPI', title: 'Google Pay UPI', detail: 'Fast & Secure UPI' };
 
   useEffect(() => {
     sounds.playTripCompleted();
@@ -6277,13 +6791,31 @@ export function Screen20TripCompleted({ onNavigate }) {
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <button
-          onClick={() => onNavigate('s21_confirm_payment')}
-          style={{ width: '100%', height: '52px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer', border: 'none' }}
-        >
-          <span>Confirm Payment • ₹{fare}</span>
-          <ChevronRight size={18} strokeWidth={3} />
-        </button>
+        {isAlreadyPaid ? (
+          <>
+            <button
+              onClick={() => onNavigate('s22_rating')}
+              style={{ width: '100%', height: '52px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer', border: 'none' }}
+            >
+              <span>Payment Confirmed • Rate Driver</span>
+              <ChevronRight size={18} strokeWidth={3} />
+            </button>
+            <button
+              onClick={() => onNavigate('s23_receipt')}
+              style={{ width: '100%', height: '48px', backgroundColor: '#F6F1FF', color: '#5427A8', fontWeight: 800, fontSize: '14px', borderRadius: '14px', border: '1.5px solid #5427A8', cursor: 'pointer' }}
+            >
+              View Itemized Receipt
+            </button>
+          </>
+        ) : (
+          <button
+            onClick={() => onNavigate('s21_confirm_payment')}
+            style={{ width: '100%', height: '52px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, fontSize: '15px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(245, 196, 0, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer', border: 'none' }}
+          >
+            <span>Confirm Payment • ₹{fare}</span>
+            <ChevronRight size={18} strokeWidth={3} />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -6295,8 +6827,8 @@ export function Screen21ConfirmPayment({ onNavigate }) {
   const routeMetrics = getCurrentRouteMetrics();
   const fare = GLOBAL_ACTIVE_RIDE?.fare || GLOBAL_BARGAIN_FARE || calculateVehicleFare(VEHICLE_CATEGORIES[1], routeMetrics.distanceKm, routeMetrics.durationMin).total;
   const payment = (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods.find(m => m.id === GLOBAL_SELECTED_PAYMENT)) ||
-                  (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods[0]) ||
-                  { id: 'pm-upi', type: 'UPI', title: 'Google Pay UPI', detail: 'Fast & Secure UPI' };
+    (WALLET_DATA && WALLET_DATA.paymentMethods && WALLET_DATA.paymentMethods[0]) ||
+    { id: 'pm-upi', type: 'UPI', title: 'Google Pay UPI', detail: 'Fast & Secure UPI' };
   const [payState, setPayState] = useState(() => (GLOBAL_ACTIVE_RIDE?.paymentStatus === 'Paid' ? 'paid' : 'idle')); // idle | processing | test_checkout | pending | paid | failed | cancelled
   const [selectedTip, setSelectedTip] = useState(0);
   const [payError, setPayError] = useState('');
@@ -6310,29 +6842,58 @@ export function Screen21ConfirmPayment({ onNavigate }) {
 
   const applyPaidResult = (res) => {
     const txn = res?.transactionId || '';
+    const settledTip = Number.isFinite(Number(res?.tipAmount)) ? Number(res.tipAmount) : selectedTip;
+    const settledFare = Number.isFinite(Number(res?.fare)) ? Number(res.fare) : fare;
+    const platformFee = Number.isFinite(Number(res?.platformFee))
+      ? Number(res.platformFee)
+      : Number((settledFare * 0.10).toFixed(2));
+    const driverEarnings = Number.isFinite(Number(res?.driverEarnings))
+      ? Number(res.driverEarnings)
+      : Number(((settledFare - platformFee) + settledTip).toFixed(2));
     setTransactionId(txn);
     setPayError('');
     setPendingOrder(null);
     setPayState('paid');
     if (GLOBAL_ACTIVE_RIDE) {
       GLOBAL_ACTIVE_RIDE.paymentStatus = 'Paid';
-      GLOBAL_ACTIVE_RIDE.paymentMethod = payment.title;
-      GLOBAL_ACTIVE_RIDE.tipAmount = selectedTip;
+      GLOBAL_ACTIVE_RIDE.paymentMethod = res?.paymentMethod || payment.title;
+      GLOBAL_ACTIVE_RIDE.tipAmount = settledTip;
+      GLOBAL_ACTIVE_RIDE.platformFee = platformFee;
+      GLOBAL_ACTIVE_RIDE.driverEarnings = driverEarnings;
       GLOBAL_ACTIVE_RIDE.transactionId = txn;
-      try { sessionStorage.setItem('fg_active_ride', JSON.stringify(GLOBAL_ACTIVE_RIDE)); } catch (e) {}
+      try {
+        const str = JSON.stringify(GLOBAL_ACTIVE_RIDE);
+        localStorage.setItem('fg_active_ride', str);
+        sessionStorage.setItem('fg_active_ride', str);
+      } catch (e) { }
     }
-    GLOBAL_LAST_RECEIPT = {
+    persistLastReceipt({
       rideId: activeRideId,
       distanceKm: routeMetrics.distanceKm,
       durationMin: routeMetrics.durationMin,
-      fare,
-      tipAmount: selectedTip,
-      total: totalWithTip,
-      paymentMethod: payment.title,
+      fare: settledFare,
+      tipAmount: settledTip,
+      total: settledFare + settledTip,
+      platformFee,
+      driverEarnings,
+      paymentMethod: res?.paymentMethod || payment.title,
       paymentStatus: 'Paid',
       transactionId: txn,
-    };
+    });
   };
+
+  useEffect(() => {
+    const unsub = socketService.on('ride:payment_updated', (data) => {
+      if (data?.rideId && activeRideId && data.rideId !== activeRideId) return;
+      if (data?.paymentStatus === 'Paid') {
+        if (Number.isFinite(Number(data?.tipAmount))) {
+          setSelectedTip(Number(data.tipAmount));
+        }
+        applyPaidResult(data);
+      }
+    });
+    return () => unsub();
+  }, [activeRideId]);
 
   const settlePayment = async (extraPayload = {}) => {
     if (!activeRideId) {
@@ -6440,10 +7001,10 @@ export function Screen21ConfirmPayment({ onNavigate }) {
       {/* Header */}
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button onClick={() => onNavigate('s20_trip_completed')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+          <button onClick={() => onNavigate('s20_trip_completed')} aria-label="Back to trip summary" style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '48px', minHeight: '48px' }}>
             <ArrowLeft size={20} />
           </button>
-          <span style={{ fontSize: '17px', fontWeight: 800 }}>Confirm Payment</span>
+          <span style={{ fontSize: '17px', fontWeight: 800 }}>{tr('Confirm Payment')}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255,255,255,0.15)', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 600 }}>
           <Lock size={12} />
@@ -6489,10 +7050,10 @@ export function Screen21ConfirmPayment({ onNavigate }) {
               Select a gateway outcome for ₹{totalWithTip} ({payment.title}):
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <button type="button" onClick={() => settlePayment({ outcome: 'success', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: 'none', backgroundColor: '#16A34A', color: '#FFFFFF', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Approve Test Pay</button>
-              <button type="button" onClick={() => settlePayment({ outcome: 'pending', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: '1px solid #F59E0B', backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Simulate Pending</button>
-              <button type="button" onClick={() => settlePayment({ outcome: 'failed', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: '1px solid #FCA5A5', backgroundColor: '#FEE2E2', color: '#B91C1C', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Simulate Failed</button>
-              <button type="button" onClick={() => settlePayment({ outcome: 'cancelled', orderId: pendingOrder.orderId })} style={{ minHeight: '42px', borderRadius: '10px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', color: '#475569', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Cancel Payment</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'success', orderId: pendingOrder.orderId })} style={{ minHeight: '48px', borderRadius: '10px', border: 'none', backgroundColor: '#16A34A', color: '#FFFFFF', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Approve Test Pay</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'pending', orderId: pendingOrder.orderId })} style={{ minHeight: '48px', borderRadius: '10px', border: '1px solid #F59E0B', backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Simulate Pending</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'failed', orderId: pendingOrder.orderId })} style={{ minHeight: '48px', borderRadius: '10px', border: '1px solid #FCA5A5', backgroundColor: '#FEE2E2', color: '#B91C1C', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Simulate Failed</button>
+              <button type="button" onClick={() => settlePayment({ outcome: 'cancelled', orderId: pendingOrder.orderId })} style={{ minHeight: '48px', borderRadius: '10px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', color: '#475569', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Cancel Payment</button>
             </div>
           </div>
         )}
@@ -6696,7 +7257,7 @@ export function Screen22Rating({ onNavigate }) {
         {/* 5-star selector */}
         <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', marginBottom: '28px' }}>
           {[1, 2, 3, 4, 5].map((num) => (
-            <button key={num} onClick={() => setStars(num)} style={{ cursor: 'pointer', background: 'none', border: 'none' }}>
+            <button key={num} type="button" aria-label={`Rate ${num} stars`} onClick={() => setStars(num)} style={{ cursor: 'pointer', background: 'none', border: 'none', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Star size={36} color="#F5C400" fill={num <= stars ? '#F5C400' : 'none'} />
             </button>
           ))}
@@ -6817,7 +7378,7 @@ export function Screen23Receipt({ onNavigate }) {
           setReceipt(res);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { cancelled = true; };
   }, [rideId]);
 
@@ -7029,10 +7590,10 @@ export function Screen23RideHistory({ onNavigate }) {
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}>
+          <button onClick={() => onNavigate('s07_home')} aria-label="Back to Home" style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, minWidth: '48px', minHeight: '48px' }}>
             <ArrowLeft size={20} />
           </button>
-          <span style={{ fontSize: '18px', fontWeight: 800 }}>Your Rides</span>
+          <span style={{ fontSize: '18px', fontWeight: 800 }}>{tr('Your Rides')}</span>
         </div>
         <span style={{ fontSize: '12px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, padding: '3px 8px', borderRadius: '8px' }}>
           {rides.length} Total
@@ -7041,24 +7602,24 @@ export function Screen23RideHistory({ onNavigate }) {
 
       {/* Tabs (Purple / Yellow / White) */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', padding: '12px 16px', gap: '8px', backgroundColor: '#F8F6FD', borderBottom: '1px solid #E5DFF0' }}>
-        {['upcoming', 'completed', 'cancelled'].map((t) => (
+        {['upcoming', 'completed', 'cancelled'].map((tKey) => (
           <button
-            key={t}
-            onClick={() => setTab(t)}
+            key={tKey}
+            onClick={() => setTab(tKey)}
             style={{
-              height: '38px',
+              minHeight: '48px',
               borderRadius: '10px',
               fontSize: '13px',
               fontWeight: 800,
               textTransform: 'capitalize',
-              backgroundColor: tab === t ? '#F5C400' : '#FFFFFF',
-              color: tab === t ? '#24153F' : '#6B5B7D',
-              border: tab === t ? '1.5px solid #F5C400' : '1px solid #E5DFF0',
-              boxShadow: tab === t ? '0 2px 8px rgba(245, 196, 0, 0.3)' : 'none',
+              backgroundColor: tab === tKey ? '#F5C400' : '#FFFFFF',
+              color: tab === tKey ? '#24153F' : '#6B5B7D',
+              border: tab === tKey ? '1.5px solid #F5C400' : '1px solid #E5DFF0',
+              boxShadow: tab === tKey ? '0 2px 8px rgba(245, 196, 0, 0.3)' : 'none',
               cursor: 'pointer',
             }}
           >
-            {t}
+            {tr(tKey)}
           </button>
         ))}
       </div>
@@ -7073,7 +7634,7 @@ export function Screen23RideHistory({ onNavigate }) {
         {!isLoading && loadError && (
           <div style={{ backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '14px', padding: '14px', color: '#B91C1C', fontSize: '12.5px', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
             <span>{loadError}</span>
-            <button type="button" onClick={loadHistory} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: '#5427A8', color: '#FFFFFF', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Retry</button>
+            <button type="button" onClick={loadHistory} style={{ minHeight: '48px', padding: '0 14px', borderRadius: '8px', border: 'none', backgroundColor: '#5427A8', color: '#FFFFFF', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Retry</button>
           </div>
         )}
         {!isLoading && tab === 'upcoming' && (
@@ -7081,7 +7642,7 @@ export function Screen23RideHistory({ onNavigate }) {
             <Clock size={36} color="#5427A8" style={{ margin: '0 auto 12px' }} />
             <div style={{ fontSize: '16px', fontWeight: 800, color: '#24153F', marginBottom: '4px' }}>No Upcoming Rides</div>
             <div style={{ fontSize: '13px', marginBottom: '16px' }}>Schedule a ride up to 7 days in advance.</div>
-            <button onClick={() => onNavigate('s07_home')} style={{ backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, padding: '10px 20px', borderRadius: '10px', border: 'none', cursor: 'pointer' }}>
+            <button onClick={() => onNavigate('s07_home')} style={{ minHeight: '48px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, padding: '10px 20px', borderRadius: '10px', border: 'none', cursor: 'pointer' }}>
               Book a Ride
             </button>
           </div>
@@ -7092,7 +7653,7 @@ export function Screen23RideHistory({ onNavigate }) {
             <Car size={36} color="#5427A8" style={{ margin: '0 auto 12px' }} />
             <div style={{ fontSize: '16px', fontWeight: 800, color: '#24153F', marginBottom: '4px' }}>No Completed Rides</div>
             <div style={{ fontSize: '13px', marginBottom: '16px' }}>You haven't taken any rides yet. Book your first trip in Dindigul!</div>
-            <button onClick={() => onNavigate('s07_home')} style={{ backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, padding: '10px 20px', borderRadius: '10px', border: 'none', cursor: 'pointer' }}>
+            <button onClick={() => onNavigate('s07_home')} style={{ minHeight: '48px', backgroundColor: '#F5C400', color: '#24153F', fontWeight: 800, padding: '10px 20px', borderRadius: '10px', border: 'none', cursor: 'pointer' }}>
               Book Your First Ride
             </button>
           </div>
@@ -7176,7 +7737,7 @@ export function Screen24RideDetails({ onNavigate }) {
         <span style={{ fontSize: '17px', fontWeight: 800 }}>Ride Details</span>
       </div>
 
-      <div style={{ height: '180px', position: 'relative' }}>
+      <div style={{ height: '180px', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
         <MapCanvas interactive={false} tripState="completed" showRoute={true} />
       </div>
 
@@ -7594,8 +8155,8 @@ export function Screen28Wallet({ onNavigate }) {
       upiIdentifier = selectedUpiApp === 'gpay'
         ? 'Google Pay UPI'
         : selectedUpiApp === 'phonepe'
-        ? 'PhonePe UPI'
-        : 'Paytm UPI';
+          ? 'PhonePe UPI'
+          : 'Paytm UPI';
     }
 
     setVpaError('');
@@ -7647,7 +8208,7 @@ export function Screen28Wallet({ onNavigate }) {
             }
             const u = getStoredUser();
             if (u) saveStoredUser({ ...u, walletBalance: verified.newBalance });
-            try { sounds.play('success'); } catch (e) {}
+            try { sounds.play('success'); } catch (e) { }
             setUpiSuccessReceipt({
               amount: verified.transaction?.amount || amtNum,
               upiId: upiIdentifier,
@@ -7681,20 +8242,20 @@ export function Screen28Wallet({ onNavigate }) {
       {/* Top Header */}
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button onClick={() => onNavigate('s07_home')} style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}>
+          <button onClick={() => onNavigate('s07_home')} aria-label="Back to Home" style={{ color: '#FFFFFF', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, minWidth: '48px', minHeight: '48px' }}>
             <ArrowLeft size={20} />
           </button>
-          <span style={{ fontSize: '18px', fontWeight: 800 }}>FG DRIVO Wallet</span>
+          <span style={{ fontSize: '18px', fontWeight: 800 }}>{tr('FG DRIVO Wallet')}</span>
         </div>
-        <button onClick={() => onNavigate('s26_payment_methods')} style={{ color: '#24153F', backgroundColor: '#F5C400', fontSize: '12px', fontWeight: 800, padding: '4px 10px', borderRadius: '8px', border: 'none', cursor: 'pointer' }}>
-          Manage
+        <button onClick={() => onNavigate('s26_payment_methods')} style={{ minHeight: '48px', color: '#24153F', backgroundColor: '#F5C400', fontSize: '12px', fontWeight: 800, padding: '0 14px', borderRadius: '10px', border: 'none', cursor: 'pointer' }}>
+          {tr('Manage')}
         </button>
       </div>
 
       <div style={{ flex: 1, padding: '16px 20px', overflowY: 'auto' }}>
         {/* Balance Card (Purple + Violet Gradient with Yellow 25% Balance) */}
         <div style={{ background: 'linear-gradient(135deg, #24153F 0%, #5427A8 100%)', borderRadius: '20px', padding: '22px', border: '1.5px solid rgba(245, 196, 0, 0.3)', boxShadow: '0 8px 24px rgba(84, 39, 168, 0.25)', marginBottom: '20px', color: '#FFFFFF' }}>
-          <div style={{ fontSize: '12px', color: '#E5DFF0', fontWeight: 600 }}>CURRENT BALANCE</div>
+          <div style={{ fontSize: '12px', color: '#E5DFF0', fontWeight: 600 }}>{tr('CURRENT BALANCE')}</div>
           <div style={{ fontSize: '36px', fontWeight: 900, color: '#F5C400', margin: '4px 0 16px' }}>₹{balance.toFixed(2)}</div>
 
           {/* Quick Top-up Chips with UPI Prompt */}
@@ -7707,7 +8268,7 @@ export function Screen28Wallet({ onNavigate }) {
               <button
                 key={amt}
                 onClick={() => openUpiTopup(amt)}
-                style={{ height: '38px', backgroundColor: '#FFFFFF', borderRadius: '10px', fontSize: '13px', fontWeight: 800, color: '#5427A8', border: 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.1)', cursor: 'pointer' }}
+                style={{ minHeight: '48px', backgroundColor: '#FFFFFF', borderRadius: '10px', fontSize: '13px', fontWeight: 800, color: '#5427A8', border: 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.1)', cursor: 'pointer' }}
               >
                 +₹{amt}
               </button>
@@ -7718,7 +8279,7 @@ export function Screen28Wallet({ onNavigate }) {
             onClick={() => openUpiTopup(500)}
             style={{
               width: '100%',
-              height: '38px',
+              minHeight: '48px',
               backgroundColor: 'rgba(255, 255, 255, 0.15)',
               border: '1px dashed rgba(245, 196, 0, 0.5)',
               borderRadius: '10px',
@@ -8254,15 +8815,16 @@ export function Screen28Wallet({ onNavigate }) {
 
 // Screen 29 — Profile Hub
 export function Screen29Profile({ onNavigate }) {
+  const [settings] = useAppSettings();
   const currentUser = getStoredUser();
   const accountMenu = [
-    { title: 'Personal Information', icon: User, screen: 's30_edit_profile', desc: 'Name, phone, email & preferences' },
-    { title: 'Payment Methods', icon: CreditCard, screen: 's26_payment_methods', desc: 'Cards, UPI & Net Banking' },
-    { title: 'Saved Places', icon: MapPin, screen: 's25_saved_places', desc: 'Home, Work & favorites' },
-    { title: 'Emergency Contacts', icon: Shield, screen: 's32_emergency_contacts', desc: 'Trusted contacts & SOS' },
-    { title: 'Safety Center', icon: ShieldAlert, screen: 's31_safety', desc: 'Ride insurance & safety tools' },
-    { title: 'Notifications', icon: Bell, screen: 's33_notifications', desc: 'Alerts, updates & receipts' },
-    { title: 'App Settings', icon: SettingsIcon, screen: 's35_settings', desc: 'Language, dark mode & permissions' },
+    { title: tr('Personal Information', settings.language), icon: User, screen: 's30_edit_profile', desc: 'Name, phone, email & preferences' },
+    { title: tr('Payment Methods', settings.language), icon: CreditCard, screen: 's26_payment_methods', desc: 'Cards, UPI & Net Banking' },
+    { title: tr('Saved Places', settings.language), icon: MapPin, screen: 's25_saved_places', desc: 'Home, Work & favorites' },
+    { title: tr('Emergency Contacts', settings.language), icon: Shield, screen: 's32_emergency_contacts', desc: 'Trusted contacts & SOS' },
+    { title: tr('Safety Center', settings.language), icon: ShieldAlert, screen: 's31_safety', desc: 'Ride insurance & safety tools' },
+    { title: tr('Notifications', settings.language), icon: Bell, screen: 's33_notifications', desc: 'Alerts, updates & receipts' },
+    { title: tr('App Settings', settings.language), icon: SettingsIcon, screen: 's35_settings', desc: 'Language, dark mode & permissions' },
   ];
 
   return (
@@ -8294,9 +8856,10 @@ export function Screen29Profile({ onNavigate }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <button
             onClick={() => onNavigate('s07_home')}
+            aria-label="Back to Home"
             style={{
-              width: '36px',
-              height: '36px',
+              width: '48px',
+              height: '48px',
               borderRadius: '50%',
               backgroundColor: '#F8FAFC',
               border: '1px solid #E2E8F0',
@@ -8307,11 +8870,11 @@ export function Screen29Profile({ onNavigate }) {
               cursor: 'pointer',
             }}
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={19} />
           </button>
           <div>
             <h1 style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-              Customer Profile Hub
+              {tr('Customer Profile Hub', settings.language)}
             </h1>
             <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 500 }}>
               Manage wallet, history & support
@@ -8322,12 +8885,13 @@ export function Screen29Profile({ onNavigate }) {
         <button
           onClick={() => onNavigate('s30_edit_profile')}
           style={{
-            padding: '6px 12px',
+            minHeight: '48px',
+            padding: '0 14px',
             borderRadius: '12px',
             backgroundColor: '#EEF2FF',
             border: '1px solid #C7D2FE',
             color: '#4F46E5',
-            fontSize: '12px',
+            fontSize: '12.5px',
             fontWeight: 700,
             display: 'flex',
             alignItems: 'center',
@@ -8335,8 +8899,8 @@ export function Screen29Profile({ onNavigate }) {
             cursor: 'pointer',
           }}
         >
-          <Edit3 size={13} />
-          <span>Edit</span>
+          <Edit3 size={14} />
+          <span>{tr('Edit', settings.language)}</span>
         </button>
       </div>
 
@@ -8470,11 +9034,12 @@ export function Screen29Profile({ onNavigate }) {
             <button
               onClick={() => onNavigate('s28_wallet')}
               style={{
+                minHeight: '48px',
                 backgroundColor: '#2563EB',
                 color: '#FFFFFF',
                 border: 'none',
                 borderRadius: '12px',
-                padding: '8px 14px',
+                padding: '0 14px',
                 fontSize: '12.5px',
                 fontWeight: 700,
                 display: 'flex',
@@ -8485,7 +9050,7 @@ export function Screen29Profile({ onNavigate }) {
               }}
             >
               <Plus size={15} strokeWidth={2.8} />
-              <span>Add Money</span>
+              <span>{tr('Add Money', settings.language)}</span>
             </button>
           </div>
 
@@ -8589,7 +9154,7 @@ export function Screen29Profile({ onNavigate }) {
               <ChevronRight size={16} color="#94A3B8" />
             </div>
             <div>
-              <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>Help & Support</div>
+              <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{tr('Help & Support', settings.language)}</div>
               <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 500, marginTop: '2px' }}>
                 24/7 Live chat & FAQ
               </div>
@@ -8757,7 +9322,7 @@ export function Screen30EditProfile({ onNavigate }) {
     saveStoredUser({ ...cur, email, isGoogleVerified: true });
     try {
       RideXAPI.updateProfile({ ...cur, email, isGoogleVerified: true });
-    } catch (e) {}
+    } catch (e) { }
   };
 
   const handleSave = async () => {
@@ -9533,9 +10098,15 @@ export function Screen31Safety({ onNavigate }) {
   useEffect(() => {
     RideXAPI.getEmergencyContacts()
       .then((res) => {
-        if (res && Array.isArray(res.contacts)) setContactsCount(res.contacts.length);
+        if (res && Array.isArray(res.contacts) && res.contacts.length > 0) {
+          setContactsCount(res.contacts.length);
+        } else {
+          setContactsCount(Array.isArray(EMERGENCY_CONTACTS) ? EMERGENCY_CONTACTS.length : 0);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        setContactsCount(Array.isArray(EMERGENCY_CONTACTS) ? EMERGENCY_CONTACTS.length : 0);
+      });
   }, []);
 
   const handleDispatchSos = async () => {
@@ -9908,10 +10479,10 @@ export function Screen34Help({ onNavigate }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
-        <button onClick={() => onNavigate('s29_profile')} style={{ color: '#FFFFFF' }}>
+        <button onClick={() => onNavigate('s29_profile')} aria-label="Back to Profile" style={{ color: '#FFFFFF', minWidth: '48px', minHeight: '48px', background: 'none', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
           <ArrowLeft size={20} />
         </button>
-        <span style={{ fontSize: '17px', fontWeight: 800 }}>Help & Support</span>
+        <span style={{ fontSize: '17px', fontWeight: 800 }}>{tr('Help & Support')}</span>
       </div>
 
       <div style={{ flex: 1, padding: '16px 20px', overflowY: 'auto' }}>
@@ -10096,20 +10667,31 @@ export function Screen35Settings({ onNavigate }) {
 
   const clearCustomerLocalState = () => {
     try {
+      clearCustomerActiveRide();
+      GLOBAL_LAST_RECEIPT = null;
+      GLOBAL_ACTIVE_DRIVER = null;
+      GLOBAL_BARGAIN_FARE = null;
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.removeItem('fg_auth_token');
         sessionStorage.removeItem('fg_target_screen');
+        sessionStorage.removeItem('fg_last_receipt');
+        sessionStorage.removeItem('fg_booking_draft');
+        sessionStorage.removeItem('fg_active_ride');
       }
       localStorage.removeItem('fg_auth_token');
       localStorage.removeItem('fg_user');
       localStorage.removeItem('fgdrivo_user');
       localStorage.removeItem('fg_active_screen');
       localStorage.removeItem('fg_active_driver');
+      localStorage.removeItem('fg_active_ride');
+      localStorage.removeItem('fg_booking_draft');
+      localStorage.removeItem('fg_last_receipt');
+      localStorage.removeItem('fg_selected_vehicle');
       localStorage.removeItem('fg_cust_push_token');
       if (typeof window !== 'undefined' && window.location) {
         window.location.hash = '';
       }
-    } catch (e) {}
+    } catch (e) { }
   };
 
   const handleDeleteAccount = async () => {
@@ -10130,7 +10712,7 @@ export function Screen35Settings({ onNavigate }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
       <div style={{ padding: 'max(16px, calc(env(safe-area-inset-top, 0px) + 10px)) 20px 16px', backgroundColor: '#5427A8', color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(84, 39, 168, 0.2)' }}>
-        <button onClick={() => onNavigate('s29_profile')} style={{ color: '#FFFFFF' }}>
+        <button onClick={() => onNavigate('s29_profile')} aria-label="Back to Profile" style={{ color: '#FFFFFF', minWidth: '48px', minHeight: '48px', background: 'none', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
           <ArrowLeft size={20} />
         </button>
         <span style={{ fontSize: '17px', fontWeight: 800 }}>{tr('Settings', language)}</span>
@@ -10172,7 +10754,7 @@ export function Screen35Settings({ onNavigate }) {
                       const addr = await DeviceLocation.reverseGeocode(pos.latitude, pos.longitude).catch(() => '');
                       applyAutoGpsFix(pos.latitude, pos.longitude, addr, false, { isFallback: false, permission: 'granted', accuracy: pos.accuracy });
                     }
-                  }).catch(() => {});
+                  }).catch(() => { });
                 }}
                 style={{ width: '20px', height: '20px', accentColor: '#5427A8' }}
               />
@@ -10208,14 +10790,15 @@ export function Screen35Settings({ onNavigate }) {
                     type="button"
                     onClick={() => handleToggleSetting({ language: langCode }, langCode === 'ta' ? 'தமிழ் மொழி மாற்றப்பட்டது.' : 'Language switched to English.')}
                     style={{
-                      minHeight: '34px',
-                      padding: '4px 10px',
-                      borderRadius: '8px',
+                      minWidth: '48px',
+                      minHeight: '48px',
+                      padding: '4px 12px',
+                      borderRadius: '10px',
                       border: '1px solid #D8CDF3',
                       backgroundColor: language === langCode ? '#5427A8' : '#FFFFFF',
                       color: language === langCode ? '#F5C400' : '#24153F',
                       fontWeight: 800,
-                      fontSize: '12px',
+                      fontSize: '12.5px',
                       cursor: 'pointer',
                     }}
                   >
@@ -10253,7 +10836,7 @@ export function Screen35Settings({ onNavigate }) {
             <button
               type="button"
               onClick={() => setLegalDoc('terms')}
-              style={{ width: '100%', padding: '14px 16px', border: 'none', borderBottom: '1px solid #E5DFF0', fontSize: '14px', fontWeight: 600, color: '#24153F', backgroundColor: 'transparent', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', textAlign: 'left' }}
+              style={{ width: '100%', minHeight: '48px', padding: '14px 16px', border: 'none', borderBottom: '1px solid #E5DFF0', fontSize: '14px', fontWeight: 600, color: '#24153F', backgroundColor: 'transparent', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', textAlign: 'left' }}
             >
               <span>Terms of Service</span>
               <ChevronRight size={16} color="#6B5B7D" />
@@ -10261,7 +10844,7 @@ export function Screen35Settings({ onNavigate }) {
             <button
               type="button"
               onClick={() => setLegalDoc('privacy')}
-              style={{ width: '100%', padding: '14px 16px', border: 'none', borderBottom: '1px solid #E5DFF0', fontSize: '14px', fontWeight: 600, color: '#24153F', backgroundColor: 'transparent', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', textAlign: 'left' }}
+              style={{ width: '100%', minHeight: '48px', padding: '14px 16px', border: 'none', borderBottom: '1px solid #E5DFF0', fontSize: '14px', fontWeight: 600, color: '#24153F', backgroundColor: 'transparent', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', textAlign: 'left' }}
             >
               <span>Privacy & Data Policy</span>
               <ChevronRight size={16} color="#6B5B7D" />
@@ -10272,14 +10855,14 @@ export function Screen35Settings({ onNavigate }) {
 
         <button
           onClick={() => {
-            RideXAPI.logout().catch(() => {});
+            RideXAPI.logout().catch(() => { });
             socketService.disconnect();
             clearCustomerLocalState();
             onNavigate('s03_login');
           }}
-          style={{ height: '48px', backgroundColor: '#FFF0F0', color: '#EF4444', borderRadius: '12px', fontWeight: 800, fontSize: '14px', border: '1px solid #FCA5A5', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer' }}
+          style={{ minHeight: '48px', backgroundColor: '#FFF0F0', color: '#EF4444', borderRadius: '12px', fontWeight: 800, fontSize: '14px', border: '1px solid #FCA5A5', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer' }}
         >
-          <LogOut size={16} /> Sign Out of FG DRIVO
+          <LogOut size={16} /> {tr('Sign Out of FG DRIVO', language)}
         </button>
 
         {!showDeleteConfirm ? (
@@ -10289,9 +10872,9 @@ export function Screen35Settings({ onNavigate }) {
               setDeleteError('');
               setShowDeleteConfirm(true);
             }}
-            style={{ height: '44px', backgroundColor: '#FFFFFF', color: '#B91C1C', borderRadius: '12px', fontWeight: 700, fontSize: '13px', border: '1px dashed #F87171', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer' }}
+            style={{ minHeight: '48px', backgroundColor: '#FFFFFF', color: '#B91C1C', borderRadius: '12px', fontWeight: 700, fontSize: '13px', border: '1px dashed #F87171', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer' }}
           >
-            <Trash2 size={15} /> Delete Account & Personal Data
+            <Trash2 size={15} /> {tr('Delete Account & Personal Data', language)}
           </button>
         ) : (
           <div style={{ backgroundColor: '#FEF2F2', borderRadius: '14px', padding: '14px', border: '1.5px solid #FCA5A5' }}>
