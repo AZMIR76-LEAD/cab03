@@ -176,7 +176,7 @@ export default function RealMap({
 
     if (!mapInstanceRef.current) {
       const map = L.map(mapContainerRef.current, {
-        center: DINDIGUL_GEO.center,
+        center: pickup,
         zoom: 14,
         zoomControl: false,
         attributionControl: false,
@@ -302,11 +302,19 @@ export default function RealMap({
       }).addTo(map);
     }
 
-    // D. Moving Captain Driver Marker
-    if (markersRef.current.driver) map.removeLayer(markersRef.current.driver);
+    // D. Moving Captain Driver Marker (only draw hardcoded idle Dindigul pins when near Dindigul)
+    if (markersRef.current.driver) {
+      map.removeLayer(markersRef.current.driver);
+      markersRef.current.driver = null;
+    }
+
+    const isNearDindigul =
+      Math.abs(Number(pickup[0]) - DINDIGUL_GEO.center[0]) < 0.25 &&
+      Math.abs(Number(pickup[1]) - DINDIGUL_GEO.center[1]) < 0.25;
 
     const midPt = [(pickup[0] + destination[0]) / 2 + 0.002, (pickup[1] + destination[1]) / 2 - 0.002];
-    let currentDriverPos = driverCoords;
+    const hasExplicitDriver = Boolean(driverCoords && Array.isArray(driverCoords));
+    let currentDriverPos = hasExplicitDriver ? driverCoords : null;
     if (!currentDriverPos) {
       if (tripState === 'arriving') {
         currentDriverPos = [pickup[0] + 0.006, pickup[1] - 0.005, 135];
@@ -314,27 +322,31 @@ export default function RealMap({
         currentDriverPos = [midPt[0], midPt[1], 80];
       } else if (tripState === 'arrived') {
         currentDriverPos = [pickup[0] + 0.0003, pickup[1] + 0.0002, 90];
-      } else {
+      } else if (isNearDindigul) {
         currentDriverPos = [DINDIGUL_GEO.nearbyCaptains[0].lat, DINDIGUL_GEO.nearbyCaptains[0].lng, 45];
       }
     }
 
-    markersRef.current.driver = L.marker([currentDriverPos[0], currentDriverPos[1]], {
-      icon: createCarIcon(currentDriverPos[2] || 0, true, driverPlate),
-    }).addTo(map);
+    if (currentDriverPos) {
+      markersRef.current.driver = L.marker([currentDriverPos[0], currentDriverPos[1]], {
+        icon: createCarIcon(currentDriverPos[2] || 0, true, driverPlate),
+      }).addTo(map);
+    }
 
-    // E. Nearby Idle Captains (decorative non-interactive fleet pins)
+    // E. Nearby Idle Captains (decorative non-interactive fleet pins — Dindigul region only)
     markersRef.current.nearby.forEach((m) => map.removeLayer(m));
     markersRef.current.nearby = [];
 
-    DINDIGUL_GEO.nearbyCaptains.slice(1).forEach((c) => {
-      const nm = L.marker([c.lat, c.lng], {
-        icon: createCarIcon(c.heading, false, c.plate),
-        interactive: false,
-        keyboard: false,
-      }).addTo(map);
-      markersRef.current.nearby.push(nm);
-    });
+    if (isNearDindigul) {
+      DINDIGUL_GEO.nearbyCaptains.slice(1).forEach((c) => {
+        const nm = L.marker([c.lat, c.lng], {
+          icon: createCarIcon(c.heading, false, c.plate),
+          interactive: false,
+          keyboard: false,
+        }).addTo(map);
+        markersRef.current.nearby.push(nm);
+      });
+    }
 
     // C. Real Road Directions & Traffic Polyline
     clearRouteLayers();
@@ -391,7 +403,10 @@ export default function RealMap({
             routeLayersRef.current.push(line);
           }
 
-          const allPts = [pickup, destination, [currentDriverPos[0], currentDriverPos[1]]];
+          const allPts = [pickup, destination];
+          if (currentDriverPos && (hasExplicitDriver || tripState !== 'idle')) {
+            allPts.push([currentDriverPos[0], currentDriverPos[1]]);
+          }
           if (Array.isArray(rt.coordinates) && rt.coordinates.length > 1) {
             allPts.push([rt.coordinates[0].lat, rt.coordinates[0].lng]);
             allPts.push([rt.coordinates[Math.floor(rt.coordinates.length / 2)].lat, rt.coordinates[Math.floor(rt.coordinates.length / 2)].lng]);
@@ -404,7 +419,11 @@ export default function RealMap({
           setRouteError('Route unavailable · approx preview');
         });
 
-      const bounds = L.latLngBounds([pickup, destination, [currentDriverPos[0], currentDriverPos[1]]]);
+      const initialBoundPts = [pickup, destination];
+      if (currentDriverPos && (hasExplicitDriver || tripState !== 'idle')) {
+        initialBoundPts.push([currentDriverPos[0], currentDriverPos[1]]);
+      }
+      const bounds = L.latLngBounds(initialBoundPts);
       map.fitBounds(bounds, { padding: [44, 44], maxZoom: 16 });
     } else {
       setRouteMeta(null);

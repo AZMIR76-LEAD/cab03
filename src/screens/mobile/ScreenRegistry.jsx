@@ -3278,16 +3278,19 @@ export function Screen07Home({ onNavigate }) {
 
       {/* ----------------- 3. FLOATING INTERACTIVE MAP CARD ----------------- */}
       {(() => {
-        const homeDestName = GLOBAL_DESTINATION_LOCATION || 'Dindigul Bus Stand';
-        const homeDestCoords = GLOBAL_DESTINATION_COORDS || [10.3686, 77.9745];
-        const homeDistEst = homeRouteMeta?.distanceKm || computeRoadEstimate(homePickupCoords, homeDestCoords).distanceKm;
+        const hasSelectedHomeDest = Boolean(GLOBAL_DESTINATION_COORDS && GLOBAL_DESTINATION_LOCATION);
+        const homeDestName = GLOBAL_DESTINATION_LOCATION || 'Where to?';
+        const homeDestCoords = GLOBAL_DESTINATION_COORDS || homePickupCoords;
+        const homeDistEst = hasSelectedHomeDest
+          ? (homeRouteMeta?.distanceKm || computeRoadEstimate(homePickupCoords, homeDestCoords).distanceKm)
+          : null;
         const openHomeDestination = (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
-          if (!GLOBAL_DESTINATION_LOCATION) {
-            setGlobalDestination('Dindigul Bus Stand');
-            setGlobalDestinationCoords([10.3686, 77.9745]);
+          if (hasSelectedHomeDest) {
+            onNavigate('s10_choose_ride');
+          } else {
+            onNavigate('s09_destination_search');
           }
-          onNavigate('s10_choose_ride');
         };
         return (
           <div
@@ -3307,7 +3310,7 @@ export function Screen07Home({ onNavigate }) {
               pickup={{ name: homePickupName || (isApproxLocation ? 'Approximate Zone' : 'Current GPS Location'), lat: homePickupCoords[0], lng: homePickupCoords[1], x: 38, y: 70 }}
               destination={{ name: homeDestName, lat: homeDestCoords[0], lng: homeDestCoords[1], x: 72, y: 32 }}
               tripState="idle"
-              showRoute={true}
+              showRoute={hasSelectedHomeDest}
               interactive={true}
               compact={true}
               onRouteMeta={(meta) => {
@@ -3362,7 +3365,7 @@ export function Screen07Home({ onNavigate }) {
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{homeDestName}</span>
                   <ChevronRight size={12} color="#94A3B8" style={{ flexShrink: 0 }} />
                 </div>
-                <div style={{ fontSize: '8.5px', color: '#64748B', fontWeight: 500 }}>Quick Route</div>
+                <div style={{ fontSize: '8.5px', color: '#64748B', fontWeight: 500 }}>{hasSelectedHomeDest ? 'Quick Route' : 'Set Destination'}</div>
               </div>
             </button>
 
@@ -3397,34 +3400,36 @@ export function Screen07Home({ onNavigate }) {
             </button>
 
             {/* Floating Distance / ETA Badge (Bottom Right of Map) */}
-            <button
-              type="button"
-              aria-label={`View ride options (${homeDistEst} km away)`}
-              onClick={openHomeDestination}
-              style={{
-                position: 'absolute',
-                bottom: '10px',
-                right: '10px',
-                zIndex: 450,
-                backgroundColor: '#FFFFFF',
-                borderRadius: '20px',
-                padding: '6px 12px',
-                minHeight: '48px',
-                border: '1px solid #E2E8F0',
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-              }}
-            >
-              <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#10B981', flexShrink: 0 }} />
-              <div>
-                <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0F172A' }}>~ {Number(homeDistEst).toFixed(1)} km </span>
-                <span style={{ fontSize: '9px', color: '#64748B' }}>{tr('away from you', settings.language)}</span>
-              </div>
-              <ChevronRight size={12} color="#94A3B8" />
-            </button>
+            {hasSelectedHomeDest && homeDistEst !== null && (
+              <button
+                type="button"
+                aria-label={`View ride options (${homeDistEst} km away)`}
+                onClick={openHomeDestination}
+                style={{
+                  position: 'absolute',
+                  bottom: '10px',
+                  right: '10px',
+                  zIndex: 450,
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: '20px',
+                  padding: '6px 12px',
+                  minHeight: '48px',
+                  border: '1px solid #E2E8F0',
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#10B981', flexShrink: 0 }} />
+                <div>
+                  <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0F172A' }}>~ {Number(homeDistEst).toFixed(1)} km </span>
+                  <span style={{ fontSize: '9px', color: '#64748B' }}>{tr('away from you', settings.language)}</span>
+                </div>
+                <ChevronRight size={12} color="#94A3B8" />
+              </button>
+            )}
           </div>
         );
       })()}

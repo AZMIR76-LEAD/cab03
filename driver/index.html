@@ -2412,6 +2412,7 @@ function mapInit(){
     mkBase(MP,1);
     var drvHtml = '<div style="width:36px;height:36px;border-radius:50%;background:rgba(84,39,168,0.18);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(245,196,0,0.6)"><div style="width:24px;height:24px;border-radius:50%;background:#5427A8;border:2.5px solid #F5C400;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(36,21,63,0.45)"><svg width="13" height="13" viewBox="0 0 24 24" fill="#F5C400"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg></div></div>';
     MK = LF.marker(c,{icon:LF.divIcon({className:"",html:drvHtml,iconSize:[36,36],iconAnchor:[18,18]})}).addTo(MP);
+    MP.on("dragstart", function(){ S.pan = 1; });
     SAT = makeSatLayer();
     LAB = LF.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
     if(window.ResizeObserver && $("rmap")){
@@ -2426,7 +2427,7 @@ function mapMove(){
   if(NM && DM){ try{ DM.setLatLng(c); }catch(e){} }
   if(!MP) return;
   if(MK) MK.setLatLng(c);
-  if(!S.pan){ MP.setView(c,15); S.pan=1; }
+  if(!S.pan && _hasRealGpsFix){ MP.setView(c,15); S.pan=1; }
   mapSyncRide(false);
 }
 function mapSyncRide(fit){
@@ -2707,10 +2708,13 @@ function updateLocBanner(source, note){
 }
 
 var _lastGpsFixAt = 0;
+var _hasRealGpsFix = false;
 var _gpsWatchdog = null;
 
 function onLivePosition(coords, forceCenter){
   if(!coords || !Number.isFinite(Number(coords.latitude)) || !Number.isFinite(Number(coords.longitude))) return;
+  var isFirstRealFix = !_hasRealGpsFix;
+  _hasRealGpsFix = true;
   _lastGpsFixAt = Date.now();
   var rawHeading = coords.heading;
   var parsedHeading = (rawHeading === null || rawHeading === undefined || rawHeading === "") ? NaN : Number(rawHeading);
@@ -2726,7 +2730,7 @@ function onLivePosition(coords, forceCenter){
     accuracy: (Number.isFinite(parsedAcc) && parsedAcc >= 0) ? Math.round(parsedAcc) : null
   };
   updateLocBanner("gps");
-  if(forceCenter) S.pan = 0;
+  if(forceCenter || isFirstRealFix) S.pan = 0;
   mapMove();
   var now = Date.now();
   var minInterval = S.trip ? 900 : 3000;
@@ -2773,7 +2777,7 @@ function isNativeGeo(){
 }
 
 function stopAutoGps(){
-  stopBgGps();
+  if(typeof stopBgGps === "function") stopBgGps();
   if(_gpsWatchdog){ clearInterval(_gpsWatchdog); _gpsWatchdog = null; }
   if(typeof _capGpsWatchId === "string" && _capGpsWatchId){
     try{
@@ -2794,7 +2798,7 @@ function isGeoPermGranted(perm){
 }
 
 function startAutoGps(forceCenter){
-  syncBgGps();
+  if(typeof syncBgGps === "function") syncBgGps();
   if(isNativeGeo()){
     var capGeo = window.Capacitor.Plugins.Geolocation;
     var permPromise = capGeo.checkPermissions
