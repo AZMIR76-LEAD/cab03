@@ -15,12 +15,21 @@ import { otpSendLimiter, authVerifyLimiter, sensitiveActionLimiter } from '../mi
 const router = Router();
 const driverOtpStore = new Map();
 
-// In-memory driver runtime state
-let driverOnlineState = {
-  isOnline: true,
-  coords: { lat: 10.3673, lng: 77.9803, x: 48, y: 62 },
-  activeTrip: null,
-};
+// Per-driver in-memory runtime state (keyed by normalized 10-digit phone)
+const driverOnlineStates = new Map();
+
+function getDriverState(phone) {
+  const key = normalizePhone10(phone) || String(phone || '').trim() || 'default';
+  if (!driverOnlineStates.has(key)) {
+    driverOnlineStates.set(key, {
+      isOnline: false,
+      coords: { lat: 10.3673, lng: 77.9803, x: 48, y: 62 },
+      activeTrip: null,
+      updatedAt: 0,
+    });
+  }
+  return driverOnlineStates.get(key);
+}
 
 let earningsLedger = {
   todayGross: 1450.0,
@@ -150,7 +159,7 @@ router.post('/auth/verify-otp', authVerifyLimiter, async (req, res) => {
       },
       status: existing?.status || 'draft',
       walletBalance: earningsLedger.todayNet,
-      isOnline: driverOnlineState.isOnline,
+      isOnline: getDriverState(cleanDigits).isOnline,
     };
 
     const token = issueToken({
@@ -191,14 +200,16 @@ router.post('/auth/logout', requireDriver, async (req, res) => {
 // 4. Availability Toggle (Online / Offline Duty)
 router.post('/availability', requireDriver, (req, res) => {
   const { isOnline, coords } = req.body;
-  driverOnlineState.isOnline = Boolean(isOnline);
+  const driverState = getDriverState(req.auth?.phone || req.auth?.sub);
+  driverState.isOnline = Boolean(isOnline);
+  driverState.updatedAt = Date.now();
   if (coords) {
-    driverOnlineState.coords = { ...driverOnlineState.coords, ...coords };
+    driverState.coords = { ...driverState.coords, ...coords };
   }
 
   res.json({
     success: true,
-    isOnline: driverOnlineState.isOnline,
+    isOnline: driverState.isOnline,
     timestamp: new Date().toISOString(),
   });
 });
@@ -352,27 +363,43 @@ router.post('/:phone/reset', requireDriver, requireSelfPhone('phone'), async (re
 router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), validateDriverLocationPayload, async (req, res) => {
   const { lat, lng, online, name, vt, vn } = req.body;
   const cleanPh = (req.params.phone || '').replace(/\D/g, '').slice(-10);
+  const driverState = getDriverState(cleanPh);
   const existing = cleanPh ? await db.getDriverRegistration(cleanPh) : null;
   const isKycBlocked = existing && (existing.status === 'rejected' || existing.status === 'suspended');
 
   const latNum = Number(lat);
   const lngNum = Number(lng);
   const hasCoords = lat !== undefined && lat !== null && lat !== '' && lng !== undefined && lng !== null && lng !== '' && Number.isFinite(latNum) && Number.isFinite(lngNum);
+  const rawHeading = req.body?.heading;
+  const parsedHeading = rawHeading === null || rawHeading === undefined || rawHeading === '' ? NaN : Number(rawHeading);
+  const rawSpeed = req.body?.speed;
+  const parsedSpeed = rawSpeed === null || rawSpeed === undefined || rawSpeed === '' ? NaN : Number(rawSpeed);
+  const rawAccuracy = req.body?.accuracy;
+  const parsedAccuracy = rawAccuracy === null || rawAccuracy === undefined || rawAccuracy === '' ? NaN : Number(rawAccuracy);
   if (hasCoords) {
-    driverOnlineState.coords = { lat: latNum, lng: lngNum };
+    driverState.coords = { lat: latNum, lng: lngNum };
+    driverState.updatedAt = Date.now();
     // Push live telemetry immediately to any in-flight ride assigned to this driver
     const activeRide = findActiveRideForDriver(db.getAllActiveRides(), cleanPh);
     if (activeRide) {
-      const heading = Number.isFinite(Number(req.body?.heading)) ? Number(req.body.heading) : (activeRide.telematics?.heading || 90);
+      const heading = Number.isFinite(parsedHeading)
+        ? parsedHeading
+        : (Number.isFinite(activeRide.telematics?.heading) ? activeRide.telematics.heading : null);
+      const speed = Number.isFinite(parsedSpeed) && parsedSpeed >= 0 ? parsedSpeed : 0;
+      const accuracy = Number.isFinite(parsedAccuracy) && parsedAccuracy >= 0 ? Math.round(parsedAccuracy) : null;
       activeRide.telematics = {
         ...activeRide.telematics,
         driverCoords: {
           lat: latNum,
           lng: lngNum,
           heading,
+          speed,
+          accuracy,
           updatedAt: new Date().toISOString(),
         },
         heading,
+        speed,
+        accuracy,
         lastUpdated: new Date().toISOString(),
       };
       db.saveActiveRide(activeRide);
@@ -381,7 +408,8 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
   }
   if (online !== undefined) {
     const requestedOnline = Boolean(online);
-    driverOnlineState.isOnline = isKycBlocked ? false : requestedOnline;
+    driverState.isOnline = isKycBlocked ? false : requestedOnline;
+    driverState.updatedAt = Date.now();
     const drivers = db.get('drivers') || [];
     const driverId = cleanPh ? `DRV-${cleanPh.slice(-4)}` : 'DRV-5007';
     const dIdx = drivers.findIndex(
@@ -435,7 +463,7 @@ router.post('/:phone/location', requireDriver, requireSelfPhone('phone'), valida
   }
   res.json({
     success: true,
-    isOnline: driverOnlineState.isOnline,
+    isOnline: driverState.isOnline,
     kycStatus: existing?.status || 'approved',
     reviewNote: existing?.reviewNote || '',
   });
@@ -722,7 +750,7 @@ router.post('/offers/respond', requireDriver, (req, res) => {
         ...activeRide.telematics,
         etaMinutes: 3,
         distanceToPickupKm: 1.2,
-        driverCoords: driverOnlineState.coords || { lat: 10.3673, lng: 77.9803 },
+        driverCoords: getDriverState(cleanPhone).coords || { lat: 10.3673, lng: 77.9803 },
         heading: 135,
         lastUpdated: new Date().toISOString(),
       };

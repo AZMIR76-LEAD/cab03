@@ -418,8 +418,14 @@ export default function App() {
         const highAcc = getAppSettings().highAccuracyGps !== false;
         const pos = await DeviceLocation.getCurrentPosition({ enableHighAccuracy: highAcc, timeout: 6000, maximumAge: 3000 });
         if (!active || !pos) return;
-        if (pos.isFallback || pos.isCached) {
+        const CACHE_STALE_MS = 30000;
+        const fixAgeMs = pos.timestamp ? Date.now() - Number(pos.timestamp) : Infinity;
+        if (pos.isFallback || (pos.isCached && fixAgeMs > CACHE_STALE_MS)) {
           reportGpsUnavailable(!granted);
+          return;
+        }
+        if (pos.isCached) {
+          shareLiveCustomerGps(pos.latitude, pos.longitude, pos.accuracy);
           return;
         }
         shareLiveCustomerGps(pos.latitude, pos.longitude, pos.accuracy);

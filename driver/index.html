@@ -1380,6 +1380,7 @@ function saveDriverToken(tok){
 function forceDriverLogout(reason){
   clearInterval(S.pl); clearInterval(S.tm); clearInterval(S.waitInt); clearInterval(S.rtp);
   ringStop(); releaseWake();
+  if(typeof stopBgGps==="function") stopBgGps();
   if(socket){ try{ socket.disconnect(); }catch(e){} socket=null; }
   S.on=false; S.me=null; S.trip=null; S.offer=null; S.r=null; S.rid=null; S.st=null;
   saveDriverToken("");
@@ -2318,6 +2319,7 @@ function online(v){
   txt();
   hot(v);
   clearInterval(S.pl);
+  if(typeof syncBgGps==="function") syncBgGps();
   pushLoc();
   if(v){
     unlockAudio();
@@ -2585,10 +2587,13 @@ $("q-sos").onclick = function(){
 function activeVtFilter(){ return S.vtFilter || "all"; }
 function pushLoc(){
   var dPh = S.ph || (S.me && S.me.phone);
-  if(!dPh || !S.loc || !S.loc.lat) return;
-  api("POST","/api/driver/"+dPh+"/location",{
+  if(!dPh || !S.loc || !Number.isFinite(Number(S.loc.lat)) || !Number.isFinite(Number(S.loc.lng))) return;
+  api("POST","/api/driver/"+encodeURIComponent(dPh)+"/location",{
     lat:S.loc.lat,
     lng:S.loc.lng,
+    heading:Number.isFinite(Number(S.loc.heading)) ? Number(S.loc.heading) : null,
+    speed:Number.isFinite(Number(S.loc.speed)) && Number(S.loc.speed) >= 0 ? Number(S.loc.speed) : 0,
+    accuracy:Number.isFinite(Number(S.loc.accuracy)) && Number(S.loc.accuracy) >= 0 ? Math.round(Number(S.loc.accuracy)) : null,
     online:S.on,
     name:(S.me&&S.me.n)||"Driver Partner",
     vt:activeVtFilter(),
@@ -2597,7 +2602,7 @@ function pushLoc(){
     if(res && res.kycBlocked){
       S.st = res.status || "suspended";
       lset("status", S.st);
-      if(S.on){ S.on=false; clearInterval(S.pl); txt(); hot(false); }
+      if(S.on){ S.on=false; clearInterval(S.pl); if(typeof syncBgGps==="function") syncBgGps(); txt(); hot(false); }
       toast(res.reviewNote || "Account suspended or KYC rejected by Fleet Admin.");
     }
   });
@@ -2606,7 +2611,86 @@ function pushLoc(){
 var _gpsWatchId = null;
 var _capGpsWatchId = null;
 var _capGpsWatchPending = false;
+var _bgGpsWatchId = null;
+var _bgGpsWatchPending = false;
 var _lastPushAt = 0;
+
+function getBgGeoPlugin(){
+  try{
+    if(
+      window.Capacitor &&
+      typeof window.Capacitor.isNativePlatform === "function" &&
+      window.Capacitor.isNativePlatform() &&
+      window.Capacitor.Plugins &&
+      window.Capacitor.Plugins.BackgroundGeolocation
+    ){
+      return window.Capacitor.Plugins.BackgroundGeolocation;
+    }
+  }catch(e){}
+  return null;
+}
+
+function stopBgGps(){
+  _bgGpsWatchPending = false;
+  if(typeof _bgGpsWatchId === "string" && _bgGpsWatchId){
+    var wid = _bgGpsWatchId;
+    _bgGpsWatchId = null;
+    try{
+      var bg = getBgGeoPlugin();
+      if(bg && bg.removeWatcher){
+        Promise.resolve(bg.removeWatcher({ id: wid })).catch(function(){});
+      }
+    }catch(e){}
+  }
+}
+
+function startBgGps(){
+  var bg = getBgGeoPlugin();
+  if(!bg || !bg.addWatcher || _bgGpsWatchId || _bgGpsWatchPending) return;
+  _bgGpsWatchPending = true;
+  Promise.resolve(bg.addWatcher({
+    backgroundTitle: "FG DRIVO Driver Online",
+    backgroundMessage: "Live GPS is active for ride dispatch and trip tracking.",
+    requestPermissions: true,
+    stale: false,
+    distanceFilter: 10
+  }, function(location, error){
+    if(error){
+      if(error.code === "NOT_AUTHORIZED"){
+        onGpsFailure({ code: 1, message: "Location permission denied" });
+      } else {
+        onGpsFailure(error);
+      }
+      return;
+    }
+    if(location && Number.isFinite(Number(location.latitude)) && Number.isFinite(Number(location.longitude))){
+      onLivePosition({
+        latitude: location.latitude,
+        longitude: location.longitude,
+        heading: location.bearing,
+        speed: location.speed,
+        accuracy: location.accuracy
+      }, false);
+    }
+  })).then(function(watchId){
+    _bgGpsWatchPending = false;
+    if(!S.on && !S.trip){
+      if(typeof watchId === "string" && watchId && bg.removeWatcher){
+        Promise.resolve(bg.removeWatcher({ id: watchId })).catch(function(){});
+      }
+      return;
+    }
+    if(typeof watchId === "string" && watchId) _bgGpsWatchId = watchId;
+  }).catch(function(err){
+    _bgGpsWatchPending = false;
+    onGpsFailure(err);
+  });
+}
+
+function syncBgGps(){
+  if(S.on || S.trip) startBgGps();
+  else stopBgGps();
+}
 
 function updateLocBanner(source, note){
   S.locSource = source;
@@ -2628,7 +2712,19 @@ var _gpsWatchdog = null;
 function onLivePosition(coords, forceCenter){
   if(!coords || !Number.isFinite(Number(coords.latitude)) || !Number.isFinite(Number(coords.longitude))) return;
   _lastGpsFixAt = Date.now();
-  S.loc = { lat: Number(coords.latitude), lng: Number(coords.longitude), heading: Number(coords.heading)||0 };
+  var rawHeading = coords.heading;
+  var parsedHeading = (rawHeading === null || rawHeading === undefined || rawHeading === "") ? NaN : Number(rawHeading);
+  var rawSpeed = coords.speed;
+  var parsedSpeed = (rawSpeed === null || rawSpeed === undefined || rawSpeed === "") ? NaN : Number(rawSpeed);
+  var rawAcc = coords.accuracy;
+  var parsedAcc = (rawAcc === null || rawAcc === undefined || rawAcc === "") ? NaN : Number(rawAcc);
+  S.loc = {
+    lat: Number(coords.latitude),
+    lng: Number(coords.longitude),
+    heading: Number.isFinite(parsedHeading) ? parsedHeading : null,
+    speed: (Number.isFinite(parsedSpeed) && parsedSpeed >= 0) ? parsedSpeed : 0,
+    accuracy: (Number.isFinite(parsedAcc) && parsedAcc >= 0) ? Math.round(parsedAcc) : null
+  };
   updateLocBanner("gps");
   if(forceCenter) S.pan = 0;
   mapMove();
@@ -2652,6 +2748,10 @@ function onLivePosition(coords, forceCenter){
 
 function onGpsFailure(err){
   var denied = err && (err.code === 1 || /denied|permission/i.test(String(err.message||"")));
+  // Ignore transient getCurrentPosition timeouts if watchPosition delivered a fresh fix recently
+  if(!denied && _lastGpsFixAt > 0 && (Date.now() - _lastGpsFixAt < 15000)){
+    return;
+  }
   updateLocBanner(
     "approx",
     denied
@@ -2673,6 +2773,7 @@ function isNativeGeo(){
 }
 
 function stopAutoGps(){
+  stopBgGps();
   if(_gpsWatchdog){ clearInterval(_gpsWatchdog); _gpsWatchdog = null; }
   if(typeof _capGpsWatchId === "string" && _capGpsWatchId){
     try{
@@ -2693,6 +2794,7 @@ function isGeoPermGranted(perm){
 }
 
 function startAutoGps(forceCenter){
+  syncBgGps();
   if(isNativeGeo()){
     var capGeo = window.Capacitor.Plugins.Geolocation;
     var permPromise = capGeo.checkPermissions
@@ -3257,6 +3359,7 @@ function restoreActiveTrip(forceRefresh){
     if(!S.on){
       S.on = true;
       if(!S.shiftStart) S.shiftStart = Date.now();
+      if(typeof syncBgGps==="function") syncBgGps();
       txt();
     }
     var sk = getDriverSocket();

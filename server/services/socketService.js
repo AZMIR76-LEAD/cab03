@@ -176,11 +176,34 @@ export function initSocketServer(httpServer) {
       if (auth.role !== 'driver') return;
       const activeRide = db.getActiveRide(data?.rideId);
       if (activeRide && canJoinRideRoom(activeRide, auth) && data?.coords) {
+        const rawHeading = data.coords.heading;
+        const parsedHeading =
+          rawHeading === null || rawHeading === undefined || rawHeading === '' ? NaN : Number(rawHeading);
+        const heading = Number.isFinite(parsedHeading)
+          ? parsedHeading
+          : (Number.isFinite(activeRide.telematics?.heading) ? activeRide.telematics.heading : null);
+
+        const rawSpeed = data.coords.speed;
+        const parsedSpeed =
+          rawSpeed === null || rawSpeed === undefined || rawSpeed === '' ? NaN : Number(rawSpeed);
+        const speed = Number.isFinite(parsedSpeed) && parsedSpeed >= 0 ? parsedSpeed : 0;
+
+        const rawAccuracy = data.coords.accuracy;
+        const parsedAccuracy =
+          rawAccuracy === null || rawAccuracy === undefined || rawAccuracy === '' ? NaN : Number(rawAccuracy);
+        const accuracy = Number.isFinite(parsedAccuracy) && parsedAccuracy >= 0 ? Math.round(parsedAccuracy) : null;
+
         activeRide.telematics = {
           ...activeRide.telematics,
-          driverCoords: data.coords,
-          heading: data.coords.heading || 90,
-          speed: data.coords.speed || 35,
+          driverCoords: {
+            ...data.coords,
+            heading,
+            speed,
+            accuracy,
+          },
+          heading,
+          speed,
+          accuracy,
           lastUpdated: new Date().toISOString(),
         };
         emitDriverTelemetry(activeRide.id, activeRide.telematics);

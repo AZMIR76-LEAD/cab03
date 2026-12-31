@@ -64,7 +64,7 @@ test('App Sync Regression: #1 #2 #6 #7 #11 #12 #13 client event wiring and guard
   assert.match(driverHtml, /socket\.on\("connect_error"/);
   assert.match(driverHtml, /res\.earnings && res\.earnings\.tipAmount/);
   assert.match(driverHtml, /function registerWithDispatch\(\)\{\s*var dPh = S\.ph \|\| \(S\.me && S\.me\.phone\);\s*if\(!dPh\) return;/);
-  assert.match(driverHtml, /function pushLoc\(\)\{\s*var dPh = S\.ph \|\| \(S\.me && S\.me\.phone\);\s*if\(!dPh \|\| !S\.loc \|\| !S\.loc\.lat\) return;/);
+  assert.match(driverHtml, /function pushLoc\(\)\{\s*var dPh = S\.ph \|\| \(S\.me && S\.me\.phone\);\s*if\(!dPh \|\| !S\.loc \|\| !Number\.isFinite\(Number\(S\.loc\.lat\)\) \|\| !Number\.isFinite\(Number\(S\.loc\.lng\)\)\) return;/);
   assert.doesNotMatch(driverHtml, /"9876543210"/);
   assert.doesNotMatch(driverHtml, /"TN 57 AZ 4821"/);
 

@@ -22,12 +22,14 @@ export const DeviceLocation = {
   async requestPermission() {
     try {
       if (Capacitor.isNativePlatform()) {
+        const isGranted = (perm) =>
+          Boolean(perm && (perm.location === 'granted' || perm.coarseLocation === 'granted'));
         const check = await Geolocation.checkPermissions();
-        if (check.location === 'granted') {
+        if (isGranted(check)) {
           return true;
         }
         const request = await Geolocation.requestPermissions();
-        return request.location === 'granted';
+        return isGranted(request);
       }
 
       // Browser Web fallback
