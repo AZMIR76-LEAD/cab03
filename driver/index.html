@@ -2218,13 +2218,15 @@ function enter(){
   loadRt();
   getDriverSocket();
   registerDriverPush();
+  // Always start Offline on fresh app launch so drivers explicitly tap Go Online before receiving offers
+  // (restoreActiveTrip() below still recovers any genuinely active assigned trip)
   try{
-    var savedOn = JSON.parse(localStorage.getItem("fg_driver_online")||"null");
-    if(savedOn && savedOn.on){
-      if(savedOn.shiftStart) S.shiftStart = Number(savedOn.shiftStart) || Date.now();
-      online(true);
-    }
+    localStorage.removeItem("fg_driver_offer");
+    localStorage.setItem("fg_driver_online", JSON.stringify({ on: false, shiftStart: null }));
   }catch(e){}
+  S.on = false;
+  S.shiftStart = null;
+  txt();
   restoreActiveTrip();
   syncServerEarnings(true);
   clearInterval(S.rtp);
@@ -2884,6 +2886,7 @@ function acceptIncomingOffer(x){
   if(!S.on || S.trip || S.offer || $("sheet").classList.contains("up")) return;
   var id = x.id || x.rideId || x.tripId;
   if(id && S.declined[id]) return;
+  if(x.createdAt && (Date.now() - new Date(x.createdAt).getTime() > 180000)) return;
   var myVt = activeVtFilter()==="all" ? "" : activeVtFilter();
   var rC = catNorm(x.category || x.vehicleType || x.categoryName);
   var dC = catNorm(myVt);
@@ -3510,7 +3513,7 @@ function trip(step, opts){
             S.trip=null; S.offer=null; S.r=null; S.rid=null; S.custLoc=null; S.tip=0; S.chatMsgs=[]; S.chatUnread=0;
             mapSyncRide(false);
             toast(t("Ride cancelled. Passenger has been updated."));
-            online(true);
+            online(false);
           } else {
             $("cx-confirm").disabled = false;
             $("cx-confirm").textContent = t("Confirm Cancel");

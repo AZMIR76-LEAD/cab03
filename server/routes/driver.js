@@ -598,7 +598,8 @@ router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req,
   const dCat = normalizeCat(driverVtRaw);
 
   const now = Date.now();
-  const maxAgeMs = 30 * 60 * 1000;
+  const rawMaxAge = Number(process.env.OFFER_MAX_AGE_MS);
+  const maxAgeMs = Number.isFinite(rawMaxAge) && rawMaxAge > 0 ? rawMaxAge : 3 * 60 * 1000;
   const allRides = db.getAllActiveRides()
     .slice()
     .sort((a, b) => new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime());
