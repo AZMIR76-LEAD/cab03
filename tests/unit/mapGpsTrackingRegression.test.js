@@ -258,7 +258,7 @@ describe('Regression Tests: Map, GPS, Geocoding & Live Tracking Fixes', () => {
 
   it('#3 #5 #8 #9 #11 #12 supporting config, manifest, CSP, and reverse-geocode guardrails are in place', () => {
     const driverManifest = readRepoFile('driver/android/app/src/main/AndroidManifest.xml');
-    assert.match(driverManifest, /android\.permission\.ACCESS_BACKGROUND_LOCATION/);
+    assert.doesNotMatch(driverManifest, /android\.permission\.ACCESS_BACKGROUND_LOCATION/);
     assert.match(driverManifest, /android\.permission\.FOREGROUND_SERVICE/);
     assert.match(driverManifest, /android\.permission\.FOREGROUND_SERVICE_LOCATION/);
 

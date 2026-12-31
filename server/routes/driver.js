@@ -3,7 +3,8 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db.js';
 import { CITY_INFO, RIDE_STATUSES, SUPPORT_INFO, DRIVER_COMMISSION_RATE, ACTIVE_DRIVER_TRIP_STATUSES, findActiveRideForDriver, computeDriverEarningsSummary } from '../config/constants.js';
-import { emitRideEvent, emitDriverTelemetry, emitAdminEvent } from '../services/socketService.js';
+import { emitRideEvent, emitDriverTelemetry, emitAdminEvent, getDispatchRadiusKm } from '../services/socketService.js';
+import { DispatchAlgorithmService } from '../services/dispatchAlgorithmService.js';
 import { RideSimulationService } from '../services/rideSimulationService.js';
 import { SMSService } from '../services/smsService.js';
 import { PushService } from '../services/pushService.js';
@@ -600,11 +601,19 @@ router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req,
   const now = Date.now();
   const rawMaxAge = Number(process.env.OFFER_MAX_AGE_MS);
   const maxAgeMs = Number.isFinite(rawMaxAge) && rawMaxAge > 0 ? rawMaxAge : 3 * 60 * 1000;
+  const radiusKm = getDispatchRadiusKm();
+  const driverState = getDriverState(cleanPhone);
+  const driverCoords = dbDriver?.coords || (driverState.updatedAt > 0 ? driverState.coords : null);
+  const dLat = Number(driverCoords?.lat);
+  const dLng = Number(driverCoords?.lng);
+  const hasDriverCoords = Number.isFinite(dLat) && Number.isFinite(dLng);
+  let matchedDistKm = null;
+
   const allRides = db.getAllActiveRides()
     .slice()
     .sort((a, b) => new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime());
 
-  // Find newest active ride matching category and NOT declined by this driver
+  // Find newest active ride matching category, radius (DISPATCH_RADIUS_KM), and NOT declined by this driver
   const targetRide = allRides.find((r) => {
     if (!r) return false;
     if (r.status !== RIDE_STATUSES.FINDING_DRIVER && r.status !== 'offered') return false;
@@ -616,6 +625,16 @@ router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req,
     }
     const rCat = normalizeCat(r.vehicleType || r.category || '');
     if (dCat && rCat && dCat !== rCat) return false;
+    const pLat = Number(r.pickupCoords?.lat);
+    const pLng = Number(r.pickupCoords?.lng);
+    if (hasDriverCoords && Number.isFinite(pLat) && Number.isFinite(pLng)) {
+      const distKm = DispatchAlgorithmService.haversineDistance(
+        { lat: pLat, lng: pLng },
+        { lat: dLat, lng: dLng }
+      );
+      if (Number.isFinite(distKm) && distKm > radiusKm) return false;
+      matchedDistKm = Number.isFinite(distKm) ? distKm : null;
+    }
     return true;
   });
 
@@ -633,7 +652,7 @@ router.get('/:phone/ride', requireDriver, requireSelfPhone('phone'), async (req,
         km: parseFloat(targetRide.distanceKm || targetRide.distance) || 14,
         fare: targetRide.fare || 320,
         rn: targetRide.riderName || 'Rahul S.',
-        pd: 1.2,
+        pd: matchedDistKm !== null ? Number(matchedDistKm.toFixed(1)) : 1.2,
         cp: targetRide.riderPhone || '+91 98765 43210',
         plat: targetRide.pickupCoords?.lat || 10.3673,
         plng: targetRide.pickupCoords?.lng || 77.9803,
